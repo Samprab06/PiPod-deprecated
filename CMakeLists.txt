@@ -69,7 +69,7 @@ if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/lib/storage/CMakeLists.txt)
     add_subdirectory(lib/storage)
 endif()
 
-foreach(layer lib/gfx lib/flashstream lib/media lib/ui lib/input lib/ui_demo_assets apps/pipod)
+foreach(layer lib/gfx lib/flashstream lib/media lib/ui lib/input lib/ui_demo_assets lib/audio apps/pipod)
     if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/${layer}/CMakeLists.txt)
         add_subdirectory(${layer})
     endif()

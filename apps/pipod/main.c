@@ -1,9 +1,9 @@
 /**
  * @file main.c
- * @brief pipod: the PiPod UI driven by a simulated music library.
+ * @brief PiPod: SD/flash WAV and MP3 playback with TLV320DAC3100 I2S.
  *
  * Core split (docs/design.md):
- *   core 0  input adapters, fake audio engine, fake decoder/I2S load
+ *   core 0  input adapters, sliced decoder and I2S DMA producer
  *   core 1  display + UI (ui_init/ui_task/ui_get_perf live here by contract)
  *
  * The display is initialised on core 0 before core 1 starts; after that the UI
@@ -15,8 +15,7 @@
  * pipod_pins.h.
  *
  * Library source at boot (core 0, before core 1): the microSD card first, then
- * the flash media pack, then the built-in demo tables. Only metadata is read
- * from the card; no audio bytes are ever decoded by this demo.
+ * the flash media pack, then an empty library.
  */
 
 #include <stdbool.h>
@@ -38,14 +37,13 @@
 #include "storage.h"
 #include "ui.h"
 
-#include "audio_load_sim.h"
+#include "i2s_out.h"
+#include "tlv320dac3100.h"
+#include "audio_output.h"
 #include "input_buttons.h"
 #include "input_mpr121.h"
 #include "input_clickwheel.h"
-#include "input_uart.h"
-#include "input_wheel.h"
-#include "sim_library.h"
-#include "sim_player.h"
+#include "player.h"
 
 #if PIPOD_DISPLAY_ST7796
 #define UI_TARGET_FPS   60u
@@ -74,6 +72,20 @@ static volatile bool    s_ui_ready;
 static media_library_t       g_media_lib;
 static const ui_library_t   *g_library;
 static bool                  g_media_active;
+static uint32_t empty_count(ui_list_kind_t list, uint32_t parent, void *ctx) {
+    (void)list; (void)parent; (void)ctx; return 0;
+}
+static bool empty_item(ui_list_kind_t list, uint32_t parent, uint32_t index,
+                       ui_list_item_t *out, void *ctx) {
+    (void)list; (void)parent; (void)index; (void)out; (void)ctx; return false;
+}
+static const gfx_image_t *empty_art(uint32_t album, void *ctx) {
+    (void)album; (void)ctx; return NULL;
+}
+static const ui_library_t empty_library = {empty_count, empty_item, empty_art, NULL};
+#ifndef PIPOD_TOUCH_DEBUG
+#define PIPOD_TOUCH_DEBUG 0
+#endif
 
 /* --- board input maps --------------------------------------------------- */
 
@@ -105,21 +117,35 @@ static void init_mpr121(void) {
     cfg.irq_gpio = PIPOD_PIN_MPR121_IRQ;
     cfg.address = PIPOD_MPR121_ADDRESS;
     cfg.poll_interval_us = 5000;
-    input_clickwheel_init(&s_clickwheel, NULL, clickwheel_ticks, clickwheel_button, NULL);
+    input_clickwheel_config_t wheel;
+    input_clickwheel_dfrobot_config(&wheel);
+    input_clickwheel_init(&s_clickwheel, &wheel, clickwheel_ticks, clickwheel_button, NULL);
     if (!input_mpr121_init(&cfg)) {
         printf("[input] WARNING: MPR121 not found/configured (I2C %d); "
-               "on-board buttons and UART remain available\n",
+               "on-board buttons remain available\n",
                input_mpr121_last_i2c_error());
     } else {
         printf("[input] MPR121 found at 0x%02X\n", input_mpr121_found_address());
     }
-    printf("[input] ELE0..10: ring clockwise from top, 360/11 deg per sector; ELE11: SELECT\n");
-    printf("[input] top E0 MENU; right E3 NEXT; bottom E5/E6 PLAY/PAUSE; left E8 PREV\n");
+    printf("[input] DFRobot 8-pad ring, 45 deg/pad, reversed cable; ELE3 SELECT (no centre pad)\n");
+    printf("[input] top E5 MENU; right E11 NEXT; bottom E9 PLAY/PAUSE; left E7 PREV\n");
     printf("[input] tap <=350 ms; hold down at 500 ms; move >25 deg scroll; 24 ticks/rev\n");
 }
 
 static void poll_mpr121(void) {
     input_mpr121_poll();
+#if PIPOD_TOUCH_DEBUG
+    static uint16_t previous;
+    uint16_t mask = input_mpr121_touched_mask();
+    if (mask != previous) {
+        printf("[touch] ch mask 0x%04X pads {", mask);
+        bool comma = false;
+        for (unsigned ch=0; ch<12; ++ch) if (mask & (1u << ch)) {
+            printf("%s%u", comma ? "," : "", 11-ch); comma = true;
+        }
+        printf("}\n"); previous = mask;
+    }
+#endif
     uint16_t delta[12] = {0};
     bool valid = input_mpr121_present();
     for (uint8_t i = 0; valid && i < 12; ++i) {
@@ -158,7 +184,7 @@ static void ui_core_entry(void) {
     const ui_config_t cfg = {
         .library = g_library,
         .target_fps = UI_TARGET_FPS,
-        .initial_volume = SIM_DEMO_INITIAL_VOLUME,
+        .initial_volume = PLAYER_INITIAL_VOLUME,
         .long_press_ms = 600,
     };
     ui_init(&cfg);
@@ -198,38 +224,17 @@ static void print_perf_report(void) {
         printf("[perf] UI counters not ready yet\n");
     } else {
         uint32_t slots = p.ui.frames + p.ui.idle_frames;
-        uint32_t fps10 = (p.ui.elapsed_ms != 0u) ? (slots * 10000u / p.ui.elapsed_ms) : 0u;
-        uint32_t rendered10 = p.ui.elapsed_ms ? p.ui.frames * 10000u / p.ui.elapsed_ms : 0u;
-        printf("[perf] achieved render %lu.%lu fps; target %u fps\n",
-               (unsigned long)(rendered10 / 10u), (unsigned long)(rendered10 % 10u),
-               (unsigned)UI_TARGET_FPS);
-        printf("[perf] ui: %lu.%lu fps (achieved task cadence)  cpu %lu%%  frames %lu  idle %lu  "
-               "frame avg %lu us  max %lu us  px/frame avg %lu  dma wait %lu us  "
-               "dropped %lu\n",
-               (unsigned long)(fps10 / 10u), (unsigned long)(fps10 % 10u),
-               (unsigned long)p.ui.cpu_load_pct, (unsigned long)p.ui.frames,
-               (unsigned long)p.ui.idle_frames, (unsigned long)p.ui.avg_frame_us,
-               (unsigned long)p.ui.max_frame_us, (unsigned long)p.ui.avg_pixels,
-               (unsigned long)p.ui.dma_wait_us, (unsigned long)p.ui.dropped_inputs);
-        printf("[perf] gfx: frames %lu  rects %lu  bands %lu  pixels %lu  "
-               "last %lu us  max %lu us\n",
-               (unsigned long)p.gfx.frames, (unsigned long)p.gfx.rects,
-               (unsigned long)p.gfx.bands, (unsigned long)p.gfx.pixels,
-               (unsigned long)p.gfx.last_render_us, (unsigned long)p.gfx.max_render_us);
-        printf("[perf] %s: %lu bytes  %lu xfers  SPI/DMA busy %lu us\n", display_name(),
-               (unsigned long)p.panel.bytes_sent, (unsigned long)p.panel.transfers,
+        uint32_t fps10 = p.ui.elapsed_ms ? slots * 10000u / p.ui.elapsed_ms : 0;
+        /* Compact UART report: the old multi-line dump could starve audio
+         * for longer than the PCM queue at 115200 baud. */
+        printf("[perf] UI %lu.%lu/%u fps cpu %lu%% max %lu us drop %lu; "
+               "panel %lu B DMA %lu us\n",
+               (unsigned long)(fps10/10), (unsigned long)(fps10%10), UI_TARGET_FPS,
+               (unsigned long)p.ui.cpu_load_pct, (unsigned long)p.ui.max_frame_us,
+               (unsigned long)p.ui.dropped_inputs, (unsigned long)p.panel.bytes_sent,
                (unsigned long)p.panel.dma_busy_us);
     }
-    sim_player_print_status();
-    audio_sim_print_report(false);
-    /* Reset after every UART write so the blocking serial output is not
-     * counted as part of the next audio-jitter window. */
-    audio_sim_reset();
-}
-
-/** UART 'P' hook: perf report from core 0 without touching UI-core APIs. */
-static void perf_hook(void) {
-    print_perf_report();
+    /* Player report is emitted separately by the main loop after a refill. */
 }
 
 /* --- media library scan report ----------------------------------------- */
@@ -376,14 +381,14 @@ static void init_media_library(void) {
         return;
     }
 
-    g_library = sim_library_get();
+    g_library = &empty_library;
     g_media_active = false;
     if (st->files == 0u) {
-        printf("[media] no media pack at 0x00100000; using the demo library\n");
+        printf("[media] no media pack; using an EMPTY library\n");
         printf("[media] (flash dist/test_songs.uf2 or insert a card, then rerun)\n");
     } else {
         printf("[media] pack has no usable tracks (%u files, %u skipped); "
-               "using the demo library\n",
+               "using an EMPTY library\n",
                (unsigned)st->files, (unsigned)st->skipped);
     }
 }
@@ -395,7 +400,7 @@ static void print_banner(void) {
     printf("firmware: %s  %ux%u landscape\n", display_name(), (unsigned)display_width(),
            (unsigned)display_height());
     printf("clk_sys: %lu Hz\n", (unsigned long)clock_get_hz(clk_sys));
-    printf("core 0: input + simulated audio; core 1: display + UI\n");
+    printf("core 0: input + WAV/MP3 audio; core 1: display + UI\n");
     printf("uart0: GP0 TX / GP1 RX, 115200 8N1 (debug probe)\n");
     printf("buttons (active high): GP%u select, GP%u menu\n",
            PIPOD_PIN_BTN_ONBOARD_SELECT, PIPOD_PIN_BTN_ONBOARD_MENU);
@@ -459,11 +464,7 @@ int main(void) {
 
     init_buttons();
     init_mpr121();
-    input_wheel_init(INPUT_WHEEL_DEFAULT_TICKS_PER_REV, INPUT_WHEEL_DEFAULT_HYSTERESIS_DEG10);
-    input_uart_init();
-    input_uart_set_perf_hook(perf_hook);
-    printf("[input] buttons armed, wheel %u ticks/rev\n",
-           (unsigned)INPUT_WHEEL_DEFAULT_TICKS_PER_REV);
+    printf("[input] buttons armed, DFRobot wheel 24 ticks/rev\n");
 
     /* Mount/scan the card, then the pack, then the demo tables. Must stay
      * before core 1 exists: flash writes stall XIP. */
@@ -474,14 +475,16 @@ int main(void) {
            "(target 25000000; mount fallback allowed)\n",
            (unsigned long)spi_get_baudrate(spi0),
            (unsigned long)spi_get_baudrate(spi1));
-    sim_player_set_library(g_library, g_media_active ? &g_media_lib : NULL);
+    player_set_library(g_library, g_media_active ? &g_media_lib : NULL);
 
     /* Start the fake 1 ms audio tick only after the scan: the flash erase and
      * UART report would otherwise show up as audio jitter in the first
      * report window. */
-    audio_sim_init(AUDIO_SIM_DEFAULT_BUSY_PCT);
-    printf("[audio] simulated decoder/I2S: 1 ms tick, busy load %u%%\n",
-           (unsigned)AUDIO_SIM_DEFAULT_BUSY_PCT);
+    const bool i2s_ok = i2s_out_init(); /* supply BCLK before enabling DAC PLL */
+    const bool dac_ok = tlv_init();
+    audio_output_init();
+    printf("[audio] I2S %s; TLV320DAC3100 %s (0x18, BCLK PLL, 32-bit slots)\n",
+           i2s_ok ? "ready" : "failed", dac_ok ? "ready" : "failed");
 
     multicore_launch_core1(ui_core_entry);
 
@@ -495,37 +498,40 @@ int main(void) {
             printf("[ui] still waiting for core 1 to finish ui_init...\n");
         }
     }
-    sim_player_init();
+    player_init();
     printf("[ui] core 1 ready; library: %u artists, %u albums, %u songs, "
            "%u playlists (%s)\n",
            (unsigned)g_library->count(UI_LIST_ARTISTS, UI_ID_ALL, g_library->ctx),
            (unsigned)g_library->count(UI_LIST_ALBUMS, UI_ID_ALL, g_library->ctx),
            (unsigned)g_library->count(UI_LIST_SONGS, UI_ID_ALL, g_library->ctx),
            (unsigned)g_library->count(UI_LIST_PLAYLISTS, UI_ID_ALL, g_library->ctx),
-           g_media_active ? "media library" : "demo tables");
-    printf("[input] keys: w/k/Up=-1  s/j/Down=+1  e/Enter=select  m/Esc=menu  "
-           "space=pause  n/Right=next  p/Left=prev  h=home  P=perf\n\n");
+           g_media_active ? "media library" : "empty library");
 
     absolute_time_t next_poll = get_absolute_time();
     absolute_time_t last_report = get_absolute_time();
+    bool player_report_pending = false;
 
     for (;;) {
-        input_buttons_poll();
-        poll_mpr121();
-        input_uart_poll();
-        sim_player_update();
-        audio_sim_busy_work();
+        player_update();
 
         const absolute_time_t now = get_absolute_time();
         if (absolute_time_diff_us(last_report, now) >= (int64_t)REPORT_INTERVAL_US) {
             last_report = now;
             print_perf_report();
+            player_report_pending = true;
+        } else if (player_report_pending && i2s_out_free_frames() == 0) {
+            player_print_status();
+            player_report_pending = false;
+        } else if (player_report_pending && absolute_time_diff_us(last_report, now) > 100000) {
+            player_print_status(); /* paused/stopped, no full queue expected */
+            player_report_pending = false;
         }
 
-        next_poll = delayed_by_us(next_poll, POLL_INTERVAL_US);
         if (time_reached(next_poll)) {
+            input_buttons_poll();
+            poll_mpr121();
             next_poll = delayed_by_us(get_absolute_time(), POLL_INTERVAL_US);
         }
-        sleep_until(next_poll);
+        sleep_us(200); /* audio producer runs faster than the 200Hz input poll */
     }
 }

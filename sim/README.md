@@ -21,7 +21,8 @@ bash sim/build.sh --no-run   # build only
 buffers become 480 px wide, lib/ui selects the 480x320 layout, fonts and
 precomputed assets, and the host driver stub becomes `sim/stub/st7796_sim.c`
 (480x320 framebuffer, 37.5 MHz default clock). `--media` can be combined with
-`--st7796`; pack generation needs a `python` on PATH.
+`--st7796`; pack generation needs a `python`/`py` on PATH (the build probes
+`python`, then `py`, then `python3`, and accepts `PYTHON=...` as an override).
 
 `--media` generates `test_media/` first when it is missing, packs it with
 `scripts/pack_media.py` into `sim/out/test_media.pack`, loads that into the

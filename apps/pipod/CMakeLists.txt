@@ -28,9 +28,7 @@ endif()
 
 set(PIPOD_SOURCES
     main.c
-    sim_library.c
-    sim_player.c
-    audio_load_sim.c
+    player.c
 )
 
 # --- pipod: ILI9341 320x240 ------------------------------------------------
@@ -40,9 +38,9 @@ target_link_libraries(pipod
     ui
     gfx
     input
+    audio
     media
     flashstream
-    ui_demo_assets
     storage
     pico_stdlib
     pico_multicore
@@ -69,6 +67,7 @@ target_link_libraries(pipod_st7796
     ui_st7796
     gfx_st7796
     input
+    audio
     media
     flashstream
     storage
@@ -83,6 +82,10 @@ target_link_libraries(pipod_st7796
 # as it does for a library entry without cached art. SD-card and flash-pack
 # covers are unaffected.
 target_compile_definitions(pipod_st7796 PRIVATE PIPOD_DEMO_ART=0)
+set(PIPOD_TOUCH_DEBUG 0 CACHE STRING "Print changed MPR121 masks and reversed cable pad numbers")
+foreach(target pipod pipod_st7796)
+    target_compile_definitions(${target} PRIVATE PIPOD_TOUCH_DEBUG=${PIPOD_TOUCH_DEBUG})
+endforeach()
 
 pipod_display_select(pipod_st7796 ST7796)
 pipod_apply_pin_header(pipod_st7796)

@@ -1,9 +1,9 @@
 # PiPod breadboard: final-PCB pin map
 
-Purdue Proton, RP2350B, Pico SDK 2.3.1. **All logic is 3.3 V; every module is powered from 3V3 except the microSD module (5 V, see below).**
+Purdue Proton, RP2350B, Pico SDK 2.3.1. **All GPIO logic is 3.3 V. DAC VIN and the regulated microSD module use 5 V/VBUS; DFRobot VIN must use 3V3.**
 Share a common ground and keep SPI leads short. The authoritative map is
 [`boards/pipod_breadboard_pins.h`](../boards/pipod_breadboard_pins.h); its
-compile-time range and collision checks include the reserved DAC signals.
+compile-time range and collision checks include the active DAC signals.
 GP22–25 on-board LEDs are unused.
 
 ## ST7796S 3.5-inch display (primary: `pipod_st7796`)
@@ -45,18 +45,17 @@ This map selects those defaults: no GPIO is configured for either signal,
 readback reports "no readback", and brightness control is a no-op. Supplying
 real MISO/BL pins retains readback self-test and PWM behaviour.
 
-## MPR121 capacitive touch breakout
+## DFRobot DFR0129 MPR121 + 8-pad wheel
 
 | Module pin | Proton pin | Notes |
 |---|---|---|
-| 3.3V | 3V3 | Supply and logic reference |
+| VIN | **3V3** | SDA/SCL pullups go to VIN: never supply this board from 5 V |
 | GND | GND | Common ground |
 | SDA | GP6 | I2C1 SDA |
 | SCL | GP7 | I2C1 SCL |
 | IRQ | GP12 | Active low, open drain; pull up to 3V3 |
-| ADD | GND | Approved address 0x5A |
-| Electrodes 0–10 | Bare wires | Arrange around a circle for now |
-| Electrode 11 | Bare wire | Centre electrode |
+| ADDR | Leave unconnected | Board pull-up gives address **0x5B**, not 0x5A |
+| Wheel cable | Reversed | wheel pad n -> MPR121 channel 11-n |
 
 | ADD connection | 7-bit I2C address |
 |---|---|
@@ -65,50 +64,51 @@ real MISO/BL pins retains readback self-test and PWM behaviour.
 | SDA | 0x5C |
 | SCL | 0x5D |
 
-**Do not tie ADD to 3V3 if the back solder jumper is bridged:** the jumper
-may already connect ADD to GND, causing a short. Inspect the breakout first.
-PiPod initialises and polls the MPR121 using this map. If it is missing, a
-UART warning is printed; on-board buttons and UART controls remain usable.
+The DFRobot ADDR is pulled high on the board; leave it unconnected and do not
+ground it. PiPod uses I2C1 independently of the DAC's I2C0. If the MPR121 is
+missing, on-board buttons still work.
+**Wheel cable reversed: wheel pad n -> MPR121 channel 11-n.**
 
 ## Bring-up order
 
-1. With power off, check wiring, common ground, ADD and the 3V3 supply.
-2. Flash `build_c1/apps/hw_test/hw_test.uf2`. **Do not touch the electrode
-   wires during power-up: the MPR121 calibrates then.**
+1. With power off, check wiring, common ground, ADDR and both supply rails.
+2. Flash `build_audio/apps/hw_test/hw_test.uf2`. **Do not touch the wheel
+   during power-up: the MPR121 calibrates then.**
 3. Check the ST7796 480×320 screen. The left side shows the SD mount result,
    card type/capacity, recursive MP3 count, scan time and first five songs
    (`title - artist`, filename fallback). A missing card or scan error is
    shown without stopping the touch test. The walk is read-only and bounded
    by the storage layer's 12-folder depth limit.
-4. Check the MPR121 status and all 12 numbered touch boxes: ELE0 at the top,
-   ELE1–ELE10 clockwise in a circle, ELE11 in the middle. Each touched electrode should highlight and appear in
+4. Check the MPR121 status and all 12 numbered touch boxes (the diagnostic
+   app retains its generic 11-sector drawing, not the DFRobot geometry). Each touched electrode should highlight and appear in
    `Pressed:`. UART0 prints press/release edges; `d` requests filtered/baseline
    debug data, also printed every two seconds while touching.
    The bottom line shows the live angle (tenths of a degree; `off` means no ring
    contact), accumulated ticks and last decoded click/hold/scroll event.
-5. Flash `build_c1/apps/pipod/pipod_st7796.uf2` and check navigation using
-   the mapping below (also printed at boot).
+5. Flash `dist/pipod_st7796.uf2` (drag onto the RP2350 drive in BOOTSEL) and
+   check navigation using the mapping below (also printed at boot).
+6. Optional: drag `dist/test_songs.uf2` onto the same drive to install the media
+   pack at flash offset **0x100000**. It does not touch the firmware, and the
+   scan cache rebuilds on the next boot.
 
 ### Real click-wheel wiring and gestures
 
-PCB footprint: `PiPod_ClickWheel_MPR121_48mm`; MPR121 ELEn connects to wheel
-pad n+1. Place bare wires the same way: **11 equal ring sectors**, ELE0
-centred at 12 o'clock, increasing **clockwise**, ELE11 at the centre.
+DFRobot wheel: **8 equal ring sectors**, no centre pad (mounting hole).
+Mapping is in one table, `PIPOD_DFROBOT_RING`, in the board header; the decoder
+keeps an independent generic 11-pad default for tests/other applications.
 
-| Ring electrode | Clockwise angle from top | Tap / stationary hold function |
-|---|---|---|
-| ELE0 | 0° | MENU |
-| ELE1 | 32.7° | Scroll-only |
-| ELE2 | 65.5° | Scroll-only |
-| ELE3 | 98.2° | NEXT |
-| ELE4 | 130.9° | Scroll-only |
-| ELE5 | 163.6° | PLAY/PAUSE |
-| ELE6 | 196.4° | PLAY/PAUSE |
-| ELE7 | 229.1° | Scroll-only |
-| ELE8 | 261.8° | PREV |
-| ELE9 | 294.5° | Scroll-only |
-| ELE10 | 327.3° | Scroll-only |
-| ELE11 | Centre, not ring | SELECT (immediate edges) |
+| Wheel pad | Clock position | MPR121 channel (11-n) | Tap / hold |
+|---|---|---|---|
+| 6 | 12:00 | ELE5 | MENU |
+| 7 | 1:30 | ELE4 | None / scroll |
+| 0 | 3:00 | ELE11 | NEXT |
+| 1 | 4:30 | ELE10 | None / scroll |
+| 2 | 6:00 | ELE9 | PLAY/PAUSE |
+| 3 | 7:30 | ELE8 | None / scroll |
+| 4 | 9:00 | ELE7 | PREV |
+| 5 | 10:30 | ELE6 | None / scroll |
+| cable pin 8 | Centre (no physical pad) | ELE3 | SELECT |
+| cable pins 9..11 | Unused | ELE2..ELE0 | None |
 
 | Gesture | Decoder output |
 |---|---|
@@ -125,12 +125,13 @@ starts at the emitted DOWN, so the default 600 ms UI threshold fires about
 1100 ms after initial ring contact. NEXT/PREV seek, MENU goes home; PLAY's
 long action is whatever the UI implements (no new power menu is added).
 
-Defaults in `input_clickwheel_default_config`: 24 ticks/rev, 4° reversal
+DFRobot config (`input_clickwheel_dfrobot_config`): 24 ticks/rev, 4° reversal
 hysteresis, 25° movement threshold, 350 ms tap, 500 ms hold, delta threshold
 6 sensor counts. Weighted circular centroid uses baseline−filtered (clamped
 at zero) on touched ring electrodes. Both apps poll at approximately 200 Hz.
 The config also maps clockwise ring electrode order, centre and per-electrode
-functions; no decoder changes are needed for another board layout.
+functions; no decoder changes are needed for another board layout. Configure
+with `-DPIPOD_TOUCH_DEBUG=1` to log changed channel masks and pad=11-channel.
 
 ## microSD (SPI1)
 
@@ -156,8 +157,10 @@ instance for transfers and divider changes, never the display's SPI0.
 Use **MP3, 44.1/48 kHz, CBR or VBR up to 320 kbps**. ID3v2.3 tags are
 recommended; use embedded **baseline JPEG** covers (not progressive JPEG).
 Format the card **FAT32 or exFAT**. Supported library limits: up to **12 folder
-levels, 512 songs, 128 albums and 128 artists**. The current fake player does
-not decode audio; the SD scan → flash pack → demo fallback is unchanged.
+levels, 512 songs, 128 albums and 128 artists**. WAV PCM 8/16/24-bit mono/stereo
+and MP3 play at 8/16/22.05/24/32/44.1/48 kHz without resampling. FLAC/Ogg/Opus
+remain indexed but are logged/skipped during playback. SD takes precedence
+over the flash pack; no tracks means an empty library, never demo songs.
 
 ## Optional TTP223 test slider (`touchpad_test` only)
 
@@ -184,24 +187,37 @@ poll these optional test pads.
 | MENU button | GP26 | Active high, on-board pull-down |
 | LEDs | GP22–25 | Unused |
 
-No external PREV/NEXT buttons remain. UART: `w`/`k`/Up = wheel −1,
-`s`/`j`/Down = wheel +1, Enter/`e` = select, `m`/Esc = menu,
-space = play/pause, `n`/Right = next, `p`/Left = previous, `h` = home,
-`P` = performance report.
+No external PREV/NEXT buttons remain. UART is diagnostic output only in
+PiPod firmware; the simulator/test apps keep their own controls. Performance
+and real player status are printed every five seconds.
 
-## TLV320DAC3100 reserved pins — not wired yet
+## Adafruit TLV320DAC3100 (product 6309), address 0x18
 
 | Module pin / signal | Proton pin | Notes |
 |---|---|---|
-| Headphone detect | GP13 | Reserved; not wired yet |
-| DAC reset | GP15 | Reserved; not wired yet |
-| I2C0 SDA | GP16 | Reserved; not wired yet |
-| I2C0 SCL | GP17 | Reserved; not wired yet |
-| I2S DIN | GP18 | Reserved; not wired yet |
-| I2S WCLK | GP19 | Reserved; not wired yet |
-| I2S BCLK | GP20 | Reserved; not wired yet |
+| VIN | **5 V / VBUS** | Needed for class-D speaker power |
+| GND | GND | Common ground |
+| IO / GPIO1 / INT1 | GP13 input | Headset insert/remove interrupt, not raw jack switch |
+| RST | GP15 output | Active low, reset before register access |
+| SDA | GP16 | I2C0, 400 kHz; breakout has 10k pullups |
+| SCL | GP17 | I2C0, separate from touch bus |
+| DIN | GP18 | I2S data input to DAC |
+| WSEL / LRCLK | GP19 | I2S frame select |
+| BCK | GP20 | 64 BCLK/frame |
+| MCK | NC | PLL input is BCLK, not MCLK |
+| MIC | NC | Unused; no microphone on the breadboard |
+| BIAS | NC | Unused; do not load |
+| AIN | NC | Unused analog inputs |
+| 3.5 mm jack | Headphones | Plug headphones here; speaker/headphones switch automatically on insert |
+| SPK+ / SPK- | 4–8 ohm mono speaker | Bridge output: neither lead goes to ground |
 
-Do not drive or initialise these signals before the DAC wiring task.
+Philips I2S uses 32-bit slots containing signed 16-bit samples in the upper
+16 bits (lower bits zero); DAC word length is 32 bits. The DAC automatically
+switches between stereo headphones and mono (L+R)/2 speaker, muting before
+routing/power changes and settling before unmute. IRQ handlers do no I2C;
+core 0 checks status, debounces ~150 ms, and polls every 250 ms as fallback.
+Start at low volume; use adequate 5 V power and local decoupling. Analog
+pop suppression and jack detection still need verification on the board.
 
 ## Rewiring checklist (power off first)
 
@@ -212,9 +228,9 @@ Do not drive or initialise these signals before the DAC wiring task.
    connect BL to 3V3. Leave SDA-0 NC.
 3. Move SD MISO GP28 → GP8, CS GP29 → GP9, SCK GP30 → GP10,
    MOSI GP31 → GP11.
-4. Wire MPR121 to GP6/GP7/GP12, ADD to GND; inspect its back jumper.
+4. Wire DFRobot to GP6/GP7/GP12, VIN=3V3, ADDR pulled high (0x5B).
 5. Optionally reconnect only three TTP223 pads to GP27–29 for `touchpad_test`.
-6. Keep on-board GP21/GP26 unchanged. Leave GP13, GP15–20 reserved.
+6. Keep on-board GP21/GP26 unchanged. Connect DAC GP13, GP15–20 as above.
 7. Check continuity, 3V3/GND and shorts before powering up. Flash the correct
    display UF2 and inspect UART diagnostics; test SD separately with `sd_test`.
 
@@ -224,14 +240,16 @@ Select `PIPOD_PINS=BREADBOARD` (default); all owned hardware targets use the
 same header. A future `PIPOD_PINS=PCB` requires `boards/pipod_pcb_pins.h`.
 
 ```sh
-cmake -S . -B build_c1 -G Ninja \
-  -DCMAKE_MAKE_PROGRAM=C:/Users/ekagr/AppData/Local/Temp/banyancode/ninja/ninja.exe \
+export PATH="/c/msys64/ucrt64/bin:$PATH"
+cmake -S . -B build_audio -G "MinGW Makefiles" \
+  -DCMAKE_MAKE_PROGRAM=C:/msys64/ucrt64/bin/mingw32-make.exe \
   -DPICO_SDK_PATH=D:/362Project/tools/pico-sdk \
   -DPICO_TOOLCHAIN_PATH=D:/362Project/tools/arm-gnu \
-  -DPICO_PLATFORM=rp2350-arm-s -DPICO_BOARD=proton \
-  -Dpicotool_DIR=D:/362Project/tools/picotool/picotool
-cmake --build build_c1
+  -DPICO_PLATFORM=rp2350-arm-s -DPICO_BOARD=proton -DPIPOD_PINS=BREADBOARD
+cmake --build build_audio -j 8
 ```
 
-UF2s are under `build_c1/apps/<app>/`. Firmware size checks retain the flash
-pack boundary at offset 0x100000. Flash only the intended display image.
+UF2s are under `build_audio/apps/<app>/`; the packaged firmware is
+`dist/pipod_st7796.uf2` and the media pack is `dist/test_songs.uf2`
+(flash offset 0x100000, below the firmware size-check boundary).
+Flash only the intended display image.

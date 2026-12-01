@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
+#include "../../boards/pipod_breadboard_pins.h"
 
 static int32_t difference(int32_t a, int32_t b) {
     int32_t d = a - b;
@@ -11,6 +12,7 @@ static int32_t difference(int32_t a, int32_t b) {
 }
 void input_clickwheel_default_config(input_clickwheel_config_t *c) {
     memset(c, 0, sizeof(*c));
+    c->ring_count = 11;
     for (unsigned i = 0; i < 11; ++i) c->ring[i] = (uint8_t)i;
     c->centre = 11;
     c->function[0] = CLICKWHEEL_MENU;
@@ -25,12 +27,28 @@ void input_clickwheel_default_config(input_clickwheel_config_t *c) {
     c->tap_ms = 350;
     c->hold_ms = 500;
 }
+void input_clickwheel_dfrobot_config(input_clickwheel_config_t *c) {
+    input_clickwheel_default_config(c);
+    memset(c->function, 0, sizeof(c->function));
+#define RING_ID(ch, fn) ch,
+    static const uint8_t ring[] = { PIPOD_DFROBOT_RING(RING_ID) };
+#undef RING_ID
+    c->ring_count = sizeof(ring);
+    memcpy(c->ring, ring, sizeof(ring));
+#define RING_FN(ch, fn) c->function[ch] = fn;
+    PIPOD_DFROBOT_RING(RING_FN)
+#undef RING_FN
+    c->centre = PIPOD_DFROBOT_CENTRE;
+    c->function[c->centre] = CLICKWHEEL_SELECT;
+}
 void input_clickwheel_init(input_clickwheel_t *w,
     const input_clickwheel_config_t *c, input_clickwheel_wheel_cb wc,
     input_clickwheel_button_cb bc, void *user) {
     memset(w, 0, sizeof(*w));
     if (c) w->config = *c;
     else input_clickwheel_default_config(&w->config);
+    if (w->config.ring_count < 3 || w->config.ring_count > 11)
+        w->config.ring_count = 11;
     if (!w->config.ticks_per_rev) w->config.ticks_per_rev = 24;
     w->quantizer.ticks_per_rev = w->config.ticks_per_rev;
     w->quantizer.hysteresis_deg10 = w->config.hysteresis_deg10;
@@ -60,12 +78,12 @@ void input_clickwheel_feed(input_clickwheel_t *w, const uint16_t deltas[12],
     float east = 0, north = 0;
     unsigned strongest = 12;
     uint16_t max_weight = 0;
-    for (unsigned k = 0; k < 11; ++k) {
+    for (unsigned k = 0; k < c->ring_count; ++k) {
         unsigned e = c->ring[k];
         if (e >= 12 || !(mask & (1u << e))) continue;
         uint16_t weight = deltas ? deltas[e] : 1;
         if (deltas && weight < c->threshold) continue;
-        float rad = (float)k * 6.28318530718f / 11.0f;
+        float rad = (float)k * 6.28318530718f / c->ring_count;
         east += weight * sinf(rad);
         north += weight * cosf(rad);
         if (weight > max_weight) { max_weight = weight; strongest = e; }

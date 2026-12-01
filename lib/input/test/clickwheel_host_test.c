@@ -87,6 +87,28 @@ int main(void) {
     input_clickwheel_feed(&second, low, 2, 210);
     assert(edges == 1 && last == CLICKWHEEL_MENU && last_down);
     input_clickwheel_feed(&second, NULL, 0, 220); assert(edges == 2 && !last_down);
-    puts("clickwheel host tests passed");
+    input_clickwheel_dfrobot_config(&cfg);
+    assert(cfg.ring_count == 8 && cfg.centre == 3);
+    total = edges = 0;
+    input_clickwheel_init(&w, &cfg, wheel, button, NULL);
+    for (unsigned k = 0; k <= 16; ++k) pad(cfg.ring[k % 8], k * 20);
+    pad(12, 400);
+    assert(total > 40 && edges == 0);
+    const unsigned taps[] = {11, 5, 9, 7, 3, 4, 10, 8, 6};
+    const input_clickwheel_button_t expected[] = {CLICKWHEEL_NEXT, CLICKWHEEL_MENU,
+        CLICKWHEEL_PLAY_PAUSE, CLICKWHEEL_PREV, CLICKWHEEL_SELECT,
+        CLICKWHEEL_NONE, CLICKWHEEL_NONE, CLICKWHEEL_NONE, CLICKWHEEL_NONE};
+    for (unsigned k = 0; k < sizeof(taps)/sizeof(taps[0]); ++k) {
+        total = edges = 0;
+        input_clickwheel_init(&w, &cfg, wheel, button, NULL);
+        pad(taps[k], 0); pad(12, 100);
+        assert(edges == (expected[k] == CLICKWHEEL_NONE ? 0 : 2));
+        if (edges) assert(last == expected[k] && !last_down);
+        assert(total == 0);
+    }
+    cfg.centre = 0xFF;
+    input_clickwheel_init(&w, &cfg, wheel, button, NULL);
+    edges = 0; pad(3, 0); pad(12, 10); assert(edges == 0);
+    puts("clickwheel host tests passed (11-pad + reversed 8-pad)");
     return 0;
 }

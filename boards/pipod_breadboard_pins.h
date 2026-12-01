@@ -1,5 +1,5 @@
 /* Final-PCB-aligned breadboard map: Purdue Proton RP2350B.
- * See docs/breadboard_pinout.md. DAC signals are reserved, not driven. */
+ * See docs/breadboard_pinout.md. TLV320DAC3100 audio is wired below. */
 #ifndef PIPOD_BREADBOARD_PINS_H
 #define PIPOD_BREADBOARD_PINS_H
 
@@ -16,7 +16,17 @@
 #define PIPOD_PIN_MPR121_SCL 7u
 #define PIPOD_PIN_MPR121_IRQ 12u
 #define PIPOD_MPR121_I2C i2c1
-#define PIPOD_MPR121_ADDRESS 0x5Au
+#define PIPOD_MPR121_ADDRESS 0x5Bu
+
+/* DFR0129 wheel, clockwise from top: cable reversed: channel = 11 - pad.
+ * One mapping table: X(channel, tap function). Cable pin 8/ELE3 is SELECT;
+ * the physical centre is a mounting hole, not a touch electrode. */
+#define PIPOD_DFROBOT_RING(X) \
+    X(5, CLICKWHEEL_MENU) X(4, CLICKWHEEL_NONE) \
+    X(11, CLICKWHEEL_NEXT) X(10, CLICKWHEEL_NONE) \
+    X(9, CLICKWHEEL_PLAY_PAUSE) X(8, CLICKWHEEL_NONE) \
+    X(7, CLICKWHEEL_PREV) X(6, CLICKWHEEL_NONE)
+#define PIPOD_DFROBOT_CENTRE 3u
 
 /* microSD SPI1, no card detect. */
 #define PIPOD_PIN_SD_MISO 8u
@@ -36,8 +46,9 @@
 #define PIPOD_TOUCH_ACTIVE_HIGH 1
 #endif
 
-/* TLV320DAC3100: NOT WIRED YET; do not initialise these pins. */
-#define PIPOD_PIN_DAC_HEADPHONE_DETECT 13u
+/* TLV320DAC3100: VIN=5V/VBUS, MCK unconnected; PLL runs from BCLK. */
+#define PIPOD_PIN_DAC_INT              13u
+#define PIPOD_PIN_DAC_HEADPHONE_DETECT PIPOD_PIN_DAC_INT
 #define PIPOD_PIN_DAC_RST             15u
 #define PIPOD_PIN_DAC_SDA             16u
 #define PIPOD_PIN_DAC_SCL             17u

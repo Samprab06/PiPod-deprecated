@@ -25,6 +25,17 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CC="${CC:-C:/msys64/ucrt64/bin/gcc}"
+# Resolve a working Python 3: the Windows Store "python" alias is a stub that
+# exits non-zero, so probe the usual launchers before using it.
+PYTHON="${PYTHON:-python}"
+if ! "$PYTHON" -c "import sys" >/dev/null 2>&1; then
+    for candidate in py python3; do
+        if "$candidate" -c "import sys" >/dev/null 2>&1; then
+            PYTHON="$candidate"
+            break
+        fi
+    done
+fi
 OUT="$ROOT/sim/out"
 OBJ="$OUT/obj"
 
@@ -124,10 +135,10 @@ mkdir -p "$OBJ" "$ROOT/docs/screenshots" "$SHOT_DIR" "$OUT"
 if [ "$MODE" = "media" ]; then
     if [ ! -f "$ROOT/test_media/expected.tsv" ]; then
         echo "== generating test_media/ (scripts/gen_test_media.py)"
-        (cd "$ROOT" && python -I scripts/gen_test_media.py)
+        (cd "$ROOT" && "$PYTHON" -I scripts/gen_test_media.py)
     fi
     echo "== packing test_media/ with scripts/pack_media.py"
-    (cd "$ROOT" && python -I scripts/pack_media.py --in test_media \
+    (cd "$ROOT" && "$PYTHON" -I scripts/pack_media.py --in test_media \
         --out sim/out/test_media.pack)
 fi
 

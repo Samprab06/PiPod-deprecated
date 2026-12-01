@@ -11,7 +11,8 @@ typedef enum {
 } input_clickwheel_button_t;
 typedef struct {
     uint8_t ring[11];                 /* electrode IDs, clockwise from top */
-    uint8_t centre;
+    uint8_t ring_count;               /* 3..11, angle per pad = 360/count */
+    uint8_t centre;                   /* 0xFF disables the centre */
     input_clickwheel_button_t function[12];
     uint16_t threshold, ticks_per_rev, hysteresis_deg10, move_deg10;
     uint32_t tap_ms, hold_ms;
@@ -31,7 +32,9 @@ typedef struct {
     bool active, scrolling, held, centre_down;
 } input_clickwheel_t;
 void input_clickwheel_default_config(input_clickwheel_config_t *config);
-/* NULL config selects defaults. Ring IDs must be unique 0..11, centre 0..11
+/* DFRobot 8-pad wheel with reversed cable; mapping in board pin header. */
+void input_clickwheel_dfrobot_config(input_clickwheel_config_t *config);
+/* NULL config selects defaults. Ring IDs must be unique 0..11, centre 0..11 or 0xFF
  * and not on the ring. threshold is in sensor counts; angular fields are
  * tenths of degrees. A committed hold is button-only until release.
  * Releases between tap_ms and hold_ms intentionally produce no event.
