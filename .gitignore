@@ -1,5 +1,10 @@
 # Build output
 build/
+build_*/
+build_*.log
+sim/out/
+*.exe
+*.o
 
 # Local toolchain / Pico SDK install
 tools/
