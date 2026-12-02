@@ -1,6 +1,8 @@
 /* Core-0 real player. Queue/list/shuffle/repeat semantics mirror sim_player.c;
  * simulator sources remain independent and are not linked into firmware. */
 #include "player.h"
+#include "lyrics.h"
+#include "storage_fs.h"
 #include "decoder.h"
 #include "i2s_out.h"
 #include "tlv320dac3100.h"
@@ -16,6 +18,10 @@ static const ui_library_t *library;
 static media_library_t *media;
 static audio_decoder_t decoder;
 static ui_track_info_t track;
+static bool audio_ready, manual_open;
+static char opening_title[UI_TITLE_MAX];
+static lyrics_t lyrics;
+static const char *published_lyric;
 static ui_play_state_t state;
 static uint8_t volume = PLAYER_INITIAL_VOLUME;
 static bool shuffle, repeat, has_track, opening, draining;
@@ -49,8 +55,16 @@ static void stop_playback(void) {
     if (media) media_library_release(media);
     ui_set_play_state(state);
 }
-static void play_index(uint16_t index) {
-    if (index >= queue_len) { stop_playback(); return; }
+static void play_index(uint16_t index, const char *selected_title) {
+    manual_open = selected_title != NULL;
+    snprintf(opening_title, sizeof opening_title, "%s", selected_title ? selected_title : "");
+    if (index >= queue_len) {
+        stop_playback();
+        ui_set_track_notice(storage_fs_card_unavailable() ? UI_PLAYBACK_NOTICE_SD_UNAVAILABLE :
+                            UI_PLAYBACK_NOTICE_NO_TRACK, opening_title);
+        return;
+    }
+    if (!opening || manual_open) ui_set_track_notice(UI_PLAYBACK_NOTICE_STARTING, opening_title);
     tlv_soft_mute(true); i2s_out_pause(true); i2s_out_flush();
     queue_pos = index; opening = true; has_track = draining = false;
     state = UI_PLAY_PLAYING; pending = sent = position = 0;
@@ -60,7 +74,7 @@ static bool advance_relative(int step, bool wrap) {
     int next = (int)queue_pos + step;
     if (next >= queue_len) { if (!wrap) return false; next = 0; }
     if (next < 0) { if (!wrap) return false; next = queue_len-1; }
-    attempts = 0; play_index((uint16_t)next); return true;
+    attempts = 0; play_index((uint16_t)next, NULL); return true;
 }
 static void build_queue(ui_list_kind_t list, uint32_t parent, uint32_t selected,
                         uint32_t item_id) {
@@ -75,15 +89,37 @@ static void build_queue(ui_list_kind_t list, uint32_t parent, uint32_t selected,
         if (id) queue[queue_len++] = id;
     }
     uint16_t start = 0;
+    ui_list_item_t item = {0};
     if (item_id) {
-        for (uint16_t i=0; i<queue_len; ++i) if (queue[i] == item_id) { start=i; break; }
-    } else if (selected < queue_len) start = (uint16_t)selected;
-    if (shuffle && queue_len > 1) {
+        while (start < queue_len && queue[start] != item_id) ++start;
+        if (library && library->get_item &&
+            library->get_item(songs, parent, selected, &item, library->ctx) && item.id == item_id) {
+            if (start == queue_len) {
+                if (queue_len < QUEUE_MAX) ++queue_len;
+                else --start;
+                queue[start] = item_id;
+            }
+        } else {
+            item.title[0] = '\0';
+        }
+    } else if (selected < queue_len) {
+        start = (uint16_t)selected;
+    }
+    if (shuffle && start < queue_len && queue_len > 1) {
         uint32_t chosen = queue[start]; queue[start] = queue[0]; queue[0] = chosen;
         shuffle_range(queue+1, queue_len-1); start = 0;
     }
-    attempts = 0; play_index(start);
+    attempts = 0; play_index(start, item_id ? item.title : NULL);
 }
+static void publish_position(void) {
+    ui_set_position(position);
+    const char *line = lyrics_at(&lyrics, position);
+    if (line != published_lyric) {
+        ui_set_lyric(line);
+        published_lyric = line;
+    }
+}
+
 static void seek_to(uint32_t ms) {
     if (!has_track) return;
     tlv_soft_mute(true); i2s_out_pause(true); i2s_out_flush();
@@ -91,7 +127,7 @@ static void seek_to(uint32_t ms) {
     pending = sent = 0; draining = false;
     position = audio_decoder_position(&decoder);
     clock_ready = time_us_64()+1000;
-    ui_set_position(position);
+    publish_position();
 }
 static void command(const ui_command_t *cmd) {
     switch (cmd->type) {
@@ -122,26 +158,53 @@ static void command(const ui_command_t *cmd) {
         repeat = cmd->value != 0; ui_set_modes(shuffle, repeat); break;
     case UI_CMD_SHUFFLE_ALL:
         build_queue(UI_LIST_SONGS, UI_ID_ALL, 0, 0);
-        shuffle_range(queue, queue_len); attempts = 0; play_index(0); break;
+        shuffle_range(queue, queue_len); attempts = 0; play_index(0, NULL); break;
     default: break;
     }
 }
+static ui_playback_notice_t audio_failure_notice(void) {
+    switch (tlv_output_fault()) {
+    case TLV_OUTPUT_I2C_ERROR: return UI_PLAYBACK_NOTICE_DAC_UNREACHABLE;
+    case TLV_OUTPUT_SPEAKER_ERROR: return UI_PLAYBACK_NOTICE_SPEAKER_FAILED;
+    default: return UI_PLAYBACK_NOTICE_AUDIO_FAILED;
+    }
+}
+
 /* Exactly one candidate per slice: an all-unsupported repeat queue terminates
  * after one traversal rather than spinning forever in the input loop. */
 static void open_track(void) {
-    media_track_info_t ti;
-    bool ok = media && media_library_track(media, queue[queue_pos], &ti);
-    if (ok) ok = audio_decoder_open(&decoder, &ti.source, ti.format, ti.sample_rate,
-                                   ti.channels, ti.bits_per_sample, ti.duration_ms);
-    if (ok) ok = i2s_out_set_rate(decoder.rate) && tlv_set_rate(decoder.rate);
-    if (!ok) {
-        printf("[audio] skip track %lu: unsupported format/rate or read/config error\n",
-               (unsigned long)queue[queue_pos]);
+    media_track_info_t ti = {0};
+    const unsigned long id = queue[queue_pos];
+    ui_playback_notice_t error = UI_PLAYBACK_NOTICE_NONE;
+    if (!media || !media_library_track(media, queue[queue_pos], &ti) || !ti.source.size) {
+        error = media_library_uses_sd(media) && storage_fs_card_unavailable() ?
+                UI_PLAYBACK_NOTICE_SD_UNAVAILABLE : UI_PLAYBACK_NOTICE_READ_FAILED;
+        printf("[audio] track %lu: cannot open media or empty audio payload\n", id);
+    } else if (!audio_ready) {
+        error = audio_failure_notice();
+    } else if (!audio_decoder_open(&decoder, &ti.source, ti.format, ti.sample_rate,
+                                   ti.channels, ti.bits_per_sample, ti.duration_ms)) {
+        error = media_library_uses_sd(media) && storage_fs_card_unavailable() ?
+                UI_PLAYBACK_NOTICE_SD_UNAVAILABLE : UI_PLAYBACK_NOTICE_UNSUPPORTED;
+        printf("[audio] track %lu: decoder rejected %s, %lu Hz, %u ch, %u bits\n", id,
+               media_format_name(ti.format), (unsigned long)ti.sample_rate,
+               (unsigned)ti.channels, (unsigned)ti.bits_per_sample);
+    } else if (!i2s_out_set_rate(decoder.rate) || !tlv_set_rate(decoder.rate)) {
+        error = audio_failure_notice();
+        printf("[audio] track %lu: I2S or DAC setup failed at %lu Hz\n", id,
+               (unsigned long)decoder.rate);
+    }
+    if (error != UI_PLAYBACK_NOTICE_NONE) {
         ++attempts;
-        if (attempts >= queue_len || (queue_pos+1 >= queue_len && !repeat)) {
-            stop_playback(); return;
+        const bool track_error = error == UI_PLAYBACK_NOTICE_READ_FAILED ||
+                                 error == UI_PLAYBACK_NOTICE_UNSUPPORTED;
+        if (manual_open || !track_error || attempts >= queue_len ||
+            (queue_pos+1 >= queue_len && !repeat)) {
+            stop_playback();
+            ui_set_track_notice(error, ti.title[0] ? ti.title : opening_title);
+            return;
         }
-        play_index((uint16_t)((queue_pos+1)%queue_len)); return;
+        play_index((uint16_t)((queue_pos+1)%queue_len), NULL); return;
     }
     memset(&track, 0, sizeof(track));
     track.track_id = ti.id; track.album_id = ti.album_id;
@@ -150,11 +213,14 @@ static void open_track(void) {
     snprintf(track.album, sizeof(track.album), "%s", ti.album);
     track.duration_ms = ti.duration_ms;
     track.queue_index = queue_pos+1; track.queue_length = queue_len;
-    ui_set_now_playing(&track); ui_set_play_state(state); ui_set_position(0);
+    lyrics_parse(&lyrics, media_library_read_lyrics(media, ti.index, lyrics.text, sizeof lyrics.text));
+    published_lyric = NULL;
+    ui_set_now_playing(&track); ui_set_play_state(state); publish_position();
     opening = false; has_track = true; attempts = 0;
-    clock_ready = time_us_64()+12000; /* PLL lock, without blocking input */
+    clock_ready = time_us_64(); /* wait for codec settle before consuming PCM */
 }
-void player_init(void) {
+void player_init(bool i2s_ready, bool dac_ready) {
+    audio_ready = i2s_ready && dac_ready;
     queue_len = queue_pos = 0; has_track = opening = draining = false;
     state = UI_PLAY_STOPPED; volume = PLAYER_INITIAL_VOLUME;
     shuffle = repeat = false; tlv_set_volume(volume); tlv_soft_mute(true);
@@ -166,13 +232,21 @@ void player_update(void) {
     ui_command_t cmd;
     if (ui_poll_command(&cmd)) command(&cmd); /* bounded command work */
     if (opening) { open_track(); return; }
+    if (has_track && tlv_output_fault() != TLV_OUTPUT_OK) {
+        stop_playback();
+        ui_set_track_notice(audio_failure_notice(), track.title);
+        return;
+    }
     if (!has_track || state != UI_PLAY_PLAYING) return;
     uint64_t now = time_us_64();
-    if (now < clock_ready) return;
+    if (clock_ready) {
+        if (now < clock_ready || !tlv_output_settled()) return;
+        clock_ready = 0;
+    }
     if (!pending && !draining && i2s_out_free_frames()) {
         int frames = audio_decoder_step(&decoder); /* one decode quantum */
         if (frames < 0) {
-            if (frames == -2) printf("[audio] decode/read error; advancing\n");
+            if (frames == -2) printf("[audio] decode/read error\n");
             draining = true;
         } else { pending = (uint32_t)frames; sent = 0; }
     }
@@ -186,9 +260,17 @@ void player_update(void) {
     uint32_t decoded = audio_decoder_position(&decoder);
     uint32_t delay = decoder.rate ? ahead*1000/decoder.rate : 0;
     position = decoded > delay ? decoded-delay : 0;
-    if (now-publish_at >= 100000) { publish_at = now; ui_set_position(position); }
+    if (now-publish_at >= 100000) { publish_at = now; publish_position(); }
     if (draining && !pending && !stats.queued_frames) {
-        if (!advance_relative(1, repeat)) stop_playback();
+        if (decoder.error) {
+            const ui_playback_notice_t notice =
+                media_library_uses_sd(media) && storage_fs_card_unavailable() ?
+                UI_PLAYBACK_NOTICE_SD_UNAVAILABLE : UI_PLAYBACK_NOTICE_READ_FAILED;
+            stop_playback();
+            ui_set_track_notice(notice, track.title);
+        } else if (!advance_relative(1, repeat)) {
+            stop_playback();
+        }
     }
 }
 void player_print_status(void) {

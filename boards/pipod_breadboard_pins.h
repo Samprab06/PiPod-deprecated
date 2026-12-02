@@ -17,16 +17,20 @@
 #define PIPOD_PIN_MPR121_IRQ 12u
 #define PIPOD_MPR121_I2C i2c1
 #define PIPOD_MPR121_ADDRESS 0x5Bu
+#define PIPOD_MPR121_TOUCH_THRESHOLD 20u
+#define PIPOD_MPR121_RELEASE_THRESHOLD 12u
 
-/* DFR0129 wheel, clockwise from top: cable reversed: channel = 11 - pad.
- * One mapping table: X(channel, tap function). Cable pin 8/ELE3 is SELECT;
- * the physical centre is a mounting hole, not a touch electrode. */
+/* DFR0129 wheel, pads 0 through 7 clockwise from the top on this breadboard.
+ * The cable is reversed: channel = 11 - pad.
+ * One mapping table: X(channel, tap function). Cable pin 8/ELE3 is the
+ * centre input. The player resolves the centre and bottom taps by screen. */
 #define PIPOD_DFROBOT_RING(X) \
-    X(5, CLICKWHEEL_MENU) X(4, CLICKWHEEL_NONE) \
-    X(11, CLICKWHEEL_NEXT) X(10, CLICKWHEEL_NONE) \
-    X(9, CLICKWHEEL_PLAY_PAUSE) X(8, CLICKWHEEL_NONE) \
-    X(7, CLICKWHEEL_PREV) X(6, CLICKWHEEL_NONE)
+    X(11, CLICKWHEEL_MENU) X(10, CLICKWHEEL_NONE) \
+    X(9, CLICKWHEEL_NEXT) X(8, CLICKWHEEL_NONE) \
+    X(7, CLICKWHEEL_PLAY_PAUSE) X(6, CLICKWHEEL_NONE) \
+    X(5, CLICKWHEEL_PREV) X(4, CLICKWHEEL_NONE)
 #define PIPOD_DFROBOT_CENTRE 3u
+#define PIPOD_DFROBOT_TICKS_PER_REV 10u
 
 /* microSD SPI1, no card detect. */
 #define PIPOD_PIN_SD_MISO 8u

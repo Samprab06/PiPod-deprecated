@@ -209,25 +209,47 @@ void ui_set_now_playing(const ui_track_info_t *track) {
     copy_text(s_np_state.track.title, UI_TITLE_MAX, track->title);
     copy_text(s_np_state.track.artist, UI_ARTIST_MAX, track->artist);
     copy_text(s_np_state.track.album, UI_ALBUM_MAX, track->album);
+    s_np_state.lyric[0] = '\0';
     s_np_state.has_track = true;
+    s_np_state.notice = UI_PLAYBACK_NOTICE_NONE;
     s_np_state.position_ms = 0;
     s_np_state.track_seq++;
     s_np_state.seq++;
     critical_section_exit(&s_np_cs);
 }
 
-/** @brief Clear the current track (the screen shows "Nothing playing"). */
-void ui_clear_now_playing(void) {
+void ui_set_track_notice(ui_playback_notice_t notice, const char *title) {
     if (!shared_ready()) {
         return;
     }
     critical_section_enter_blocking(&s_np_cs);
+    copy_text(s_np_state.track.title, UI_TITLE_MAX, title ? title : "");
+    s_np_state.lyric[0] = '\0';
     s_np_state.has_track = false;
+    s_np_state.notice = notice;
     s_np_state.play = UI_PLAY_STOPPED;
     s_np_state.position_ms = 0;
     s_np_state.track_seq++;
     s_np_state.seq++;
     critical_section_exit(&s_np_cs);
+}
+
+void ui_set_playback_notice(ui_playback_notice_t notice) {
+    ui_set_track_notice(notice, NULL);
+}
+
+void ui_set_lyric(const char *line) {
+    if (!shared_ready()) return;
+    critical_section_enter_blocking(&s_np_cs);
+    if (s_np_state.has_track) {
+        copy_text(s_np_state.lyric, sizeof s_np_state.lyric, line ? line : "");
+        ++s_np_state.seq;
+    }
+    critical_section_exit(&s_np_cs);
+}
+
+void ui_clear_now_playing(void) {
+    ui_set_playback_notice(UI_PLAYBACK_NOTICE_NONE);
 }
 
 /** @brief Report the playback state. */

@@ -80,14 +80,6 @@ static struct {
     uint32_t max_frame_us;
 } s_perf;
 
-/* 1 Hz status overlay. */
-static uint32_t s_perf_tick_us;
-static uint32_t s_fps_frames;
-static uint64_t s_cpu_busy_us;
-static uint16_t s_fps_show;
-static uint8_t s_cpu_show;
-static bool s_perf_was_on;
-
 /* ------------------------------------------------------------------------- */
 /* Small helpers                                                             */
 /* ------------------------------------------------------------------------- */
@@ -143,8 +135,13 @@ static void apply_snapshot(void) {
     if (track_changed) {
         ui_nowplaying_reset();
     }
-    if ((track_changed || s_np.has_track != s_prev.has_track) && !np_top) {
+    if ((track_changed && !np_top) || s_np.has_track != s_prev.has_track ||
+        (np_top && (s_np.notice != s_prev.notice || (!s_np.has_track && track_changed)))) {
         invalidate_content_view();
+    }
+    if (np_top && s_np.has_track &&
+        (track_changed || strcmp(s_np.lyric, s_prev.lyric) != 0)) {
+        ui_nowplaying_invalidate_lyric();
     }
     if (s_np.play != s_prev.play) {
         ui_invalidate(ui_rect_play_glyph());
@@ -153,7 +150,6 @@ static void apply_snapshot(void) {
         ui_invalidate(ui_rect_battery());
     }
     if (s_np.shuffle != s_prev.shuffle || s_np.repeat != s_prev.repeat) {
-        ui_settings_sync(&s_np);
         ui_invalidate(ui_rect_mode_icons());
     }
     s_prev = s_np;
@@ -229,13 +225,19 @@ static void on_long(ui_button_t button, uint32_t now) {
 }
 
 static void on_click(ui_button_t button, uint32_t now) {
+    ui_screen_t *top = &s_stack[s_depth - 1u];
+    const bool now_playing = top->kind == UI_SCR_NOW_PLAYING;
+    if (button == UI_BTN_WHEEL_CENTRE) {
+        button = now_playing ? UI_BTN_PLAY_PAUSE : UI_BTN_SELECT;
+    } else if (button == UI_BTN_WHEEL_BOTTOM) {
+        button = now_playing ? UI_BTN_SELECT : UI_BTN_PLAY_PAUSE;
+    }
     if (s_tr.active && (button == UI_BTN_SELECT || button == UI_BTN_MENU)) {
         return;
     }
-    ui_screen_t *top = &s_stack[s_depth - 1u];
     switch (button) {
     case UI_BTN_SELECT:
-        if (top->kind == UI_SCR_NOW_PLAYING) {
+        if (now_playing) {
             ui_nowplaying_click(&s_np, now);
         } else {
             ui_menu_activate(&s_np, top);
@@ -279,14 +281,15 @@ static void process_holds(uint32_t now) {
     }
 }
 
-static void on_wheel(int16_t delta, uint32_t now) {
-    if (delta == 0 || s_tr.active) {
+static void on_wheel(int16_t delta, uint32_t captured_us, uint32_t frame_us) {
+    if (delta == 0 || s_depth == 0u) {
         return;
     }
     ui_screen_t *top = &s_stack[s_depth - 1u];
-    const uint32_t tick_dt = now - s_last_tick_us;
+    static int16_t last_delta;
+    const uint32_t tick_dt = captured_us - s_last_tick_us;
     int step = 1;
-    if (s_tick_valid) {
+    if (s_tick_valid && tick_dt && (delta > 0) == (last_delta > 0)) {
         const uint32_t count = ui_menu_count(&s_np, top);
         if (count >= 50u) {
             if (tick_dt < 20000u) {
@@ -296,17 +299,17 @@ static void on_wheel(int16_t delta, uint32_t now) {
             }
         }
     }
-    s_last_tick_us = now;
+    last_delta = delta;
+    s_last_tick_us = captured_us;
     s_tick_valid = true;
 
     switch (top->kind) {
     case UI_SCR_NOW_PLAYING:
-        ui_nowplaying_wheel(&s_np, delta, now);
+        ui_nowplaying_wheel(&s_np, delta, captured_us, frame_us);
         break;
     case UI_SCR_MAIN:
     case UI_SCR_MUSIC:
     case UI_SCR_LIST:
-    case UI_SCR_SETTINGS:
         ui_menu_wheel(&s_np, top, (int)delta, step);
         break;
     default:
@@ -319,7 +322,7 @@ static void drain_input(uint32_t now) {
     while (ui_shared_pop_input(&ev)) {
         switch (ev.type) {
         case UI_INPUT_WHEEL:
-            on_wheel(ev.delta, now);
+            on_wheel(ev.delta, ev.wheel_us, now);
             break;
         case UI_INPUT_BUTTON_DOWN:
             on_down((ui_button_t)ev.button, now);
@@ -424,8 +427,6 @@ static void step_animations(uint32_t now) {
     case UI_SCR_NOW_PLAYING:
         ui_nowplaying_step(&s_np, top, s_dt, now);
         break;
-    case UI_SCR_ABOUT:
-        break;
     default:
         ui_menu_step(&s_np, top, s_dt);
         break;
@@ -455,9 +456,6 @@ static void screen_draw(gfx_canvas_t *c, const ui_screen_t *s, int x_off) {
     switch (s->kind) {
     case UI_SCR_NOW_PLAYING:
         ui_nowplaying_draw(c, &s_np, s, x_off);
-        break;
-    case UI_SCR_ABOUT:
-        ui_settings_about_draw(c, x_off);
         break;
     default:
         ui_menu_draw(c, &s_np, s, x_off);
@@ -502,9 +500,6 @@ static void build_status(ui_status_t *st) {
     st->charging = s_np.charging;
     st->shuffle = s_np.shuffle;
     st->repeat = s_np.repeat;
-    st->perf = ui_settings_perf_overlay();
-    st->fps = s_fps_show;
-    st->cpu = s_cpu_show;
 }
 
 /**
@@ -540,38 +535,6 @@ static void scene_draw(gfx_canvas_t *c, void *user) {
     gfx_set_clip(c, saved);
 }
 
-static void update_perf_overlay(uint32_t now) {
-    if (!ui_settings_perf_overlay()) {
-        if (s_perf_was_on) {
-            s_perf_was_on = false;
-            ui_invalidate(ui_rect_perf());
-        }
-        return;
-    }
-    s_perf_was_on = true;
-
-    const uint32_t dt = now - s_perf_tick_us;
-    if (dt < 1000000u) {
-        return;
-    }
-    s_perf_tick_us = now;
-
-    const uint16_t fps = (uint16_t)(((uint64_t)s_fps_frames * 1000000ull) / (uint64_t)dt);
-    uint64_t wall = s_cpu_busy_us;
-    uint8_t cpu = (wall > 0u) ? (uint8_t)((wall * 100ull) / (uint64_t)dt) : 0u;
-    if (cpu > 100u) {
-        cpu = 100u;
-    }
-    s_fps_frames = 0;
-    s_cpu_busy_us = 0;
-
-    if (fps != s_fps_show || cpu != s_cpu_show) {
-        s_fps_show = fps;
-        s_cpu_show = cpu;
-        ui_invalidate(ui_rect_perf());
-    }
-}
-
 /* ------------------------------------------------------------------------- */
 /* Direct layers (flash -> panel DMA)                                        */
 /* ------------------------------------------------------------------------- */
@@ -584,9 +547,6 @@ static void invalidate_content_view(void) {
     switch (top->kind) {
     case UI_SCR_NOW_PLAYING:
         ui_nowplaying_invalidate_view(&s_np, top);
-        break;
-    case UI_SCR_ABOUT:
-        ui_invalidate(content_rect());
         break;
     default:
         ui_menu_invalidate_view(&s_np, top);
@@ -610,16 +570,11 @@ void ui_build_direct_layers(void) {
         return;
     }
 
-    /* Status bar: only the title box is precomputed. With the FPS/CPU overlay
-     * on, the overlay rectangle overlaps the title box and is drawn on top, so
-     * the title falls back to strips. */
-    if (!ui_settings_perf_overlay()) {
-        const gfx_image_t *img = ui_asset_status_title(current_title());
-        if (img != NULL) {
-            gfx_rect_t r = {UI_ASSET_TITLE_X, UI_ASSET_TITLE_Y, (int16_t)img->width,
-                            (int16_t)img->height};
-            (void)gfx_direct_add(r, img->pixels, img->width);
-        }
+    const gfx_image_t *img = ui_asset_status_title(current_title());
+    if (img != NULL) {
+        gfx_rect_t r = {UI_ASSET_TITLE_X, UI_ASSET_TITLE_Y, (int16_t)img->width,
+                        (int16_t)img->height};
+        (void)gfx_direct_add(r, img->pixels, img->width);
     }
 
     /* Content: nothing may move, or the layer would not match the scene drawn
@@ -631,8 +586,6 @@ void ui_build_direct_layers(void) {
     switch (top->kind) {
     case UI_SCR_NOW_PLAYING:
         ui_nowplaying_direct_layers(&s_np, top);
-        break;
-    case UI_SCR_ABOUT:
         break;
     default:
         ui_menu_direct_layers(&s_np, top);
@@ -657,11 +610,15 @@ bool ui_post_input(const ui_input_event_t *ev) {
     if (ev == NULL || ev->type > (uint8_t)UI_INPUT_BUTTON_UP) {
         return false;
     }
-    return ui_shared_post_event(ev);
+    ui_input_event_t captured = {
+        .type = ev->type, .button = ev->button, .delta = ev->delta,
+        .wheel_us = ev->type == UI_INPUT_WHEEL ? time_us_32() : 0,
+    };
+    return ui_shared_post_event(&captured);
 }
 
 bool ui_post_wheel(int16_t ticks) {
-    ui_input_event_t ev;
+    ui_input_event_t ev = {0};
     ev.type = (uint8_t)UI_INPUT_WHEEL;
     ev.button = 0;
     ev.delta = ticks;
@@ -672,7 +629,7 @@ bool ui_post_button(ui_button_t button, bool down) {
     if (button >= UI_BTN_COUNT) {
         return false;
     }
-    ui_input_event_t ev;
+    ui_input_event_t ev = {0};
     ev.type = (uint8_t)(down ? UI_INPUT_BUTTON_DOWN : UI_INPUT_BUTTON_UP);
     ev.button = (uint8_t)button;
     ev.delta = 0;
@@ -680,7 +637,7 @@ bool ui_post_button(ui_button_t button, bool down) {
 }
 
 static void post_nav(uint8_t type) {
-    ui_input_event_t ev;
+    ui_input_event_t ev = {0};
     ev.type = type;
     ev.button = 0;
     ev.delta = 0;
@@ -726,7 +683,6 @@ void ui_init(const ui_config_t *cfg) {
 
     gfx_render_init();
     ui_shared_init(volume);
-    ui_settings_init();
     ui_nowplaying_reset();
 
     memset(s_btn, 0, sizeof s_btn);
@@ -738,16 +694,10 @@ void ui_init(const ui_config_t *cfg) {
     ui_menu_screen_reset(&s_stack[0]);
 
     memset(&s_perf, 0, sizeof s_perf);
-    s_fps_frames = 0;
-    s_cpu_busy_us = 0;
-    s_fps_show = 0;
-    s_cpu_show = 0;
-    s_perf_was_on = false;
     s_last_frame_valid = false;
     s_dt = 0.0f;
     s_tick_valid = false;
     s_last_tick_us = 0;
-    s_perf_tick_us = time_us_32();
 
     s_cfg.ready = true;
 
@@ -781,7 +731,6 @@ void ui_task(void) {
     drain_input(now);
     process_holds(now);
     step_animations(now);
-    update_perf_overlay(now);
 
     bool rendered = false;
     if (gfx_has_dirty()) {
@@ -808,10 +757,8 @@ void ui_task(void) {
 
     const uint32_t spent = time_us_32() - work_start;
     s_perf.busy_us += spent;
-    s_cpu_busy_us += spent;
     if (rendered) {
         s_perf.render_busy_us += spent;
-        s_fps_frames++;
         if (spent > s_perf.max_frame_us) {
             s_perf.max_frame_us = spent;
         }
@@ -858,8 +805,5 @@ void ui_get_perf(ui_perf_t *out, bool reset) {
         ui_shared_reset_dropped_inputs();
         s_last_frame_valid = false;
         s_dt = 0.0f;
-        s_fps_frames = 0;
-        s_cpu_busy_us = 0;
-        s_perf_tick_us = time_us_32();
     }
 }

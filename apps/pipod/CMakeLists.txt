@@ -29,6 +29,7 @@ endif()
 set(PIPOD_SOURCES
     main.c
     player.c
+    lyrics.c
 )
 
 # --- pipod: ILI9341 320x240 ------------------------------------------------

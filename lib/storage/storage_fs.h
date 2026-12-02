@@ -78,6 +78,9 @@ typedef struct storage_fs_file storage_fs_file_t;
  */
 storage_fs_file_t *storage_fs_open(const char *path);
 
+/** The volume is unmounted or the last open/read encountered a card I/O failure. */
+bool storage_fs_card_unavailable(void);
+
 /**
  * @brief Read up to @p len bytes at byte offset @p off.
  *

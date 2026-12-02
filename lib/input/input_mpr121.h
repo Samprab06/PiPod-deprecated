@@ -46,6 +46,8 @@ uint16_t input_mpr121_touched_mask(void);
  * output is unchanged on failure. Baseline and filtered use the same units. */
 bool input_mpr121_filtered_data(uint8_t electrode, uint16_t *value);
 bool input_mpr121_baseline(uint8_t electrode, uint16_t *value);
+/* Sample all configured channels with two burst reads. Output is unchanged on error. */
+bool input_mpr121_read_deltas(uint16_t deltas[12]);
 /* 0 initially/after successful init, otherwise latest negative I2C error.
  * -100 = bad config, -101 = unexpected reset defaults, -102 = short transfer. */
 int input_mpr121_last_i2c_error(void);

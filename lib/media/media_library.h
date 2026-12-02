@@ -269,6 +269,11 @@ bool media_library_ready(const media_library_t *lib);
 bool media_library_track(media_library_t *lib, uint32_t track_id,
                          media_track_info_t *out);
 
+/** SD-backed library and optional same-stem .lrc sidecar, on the player core. */
+bool media_library_uses_sd(const media_library_t *lib);
+size_t media_library_read_lyrics(const media_library_t *lib, uint16_t track_index,
+                                 char *out, size_t capacity);
+
 /**
  * @brief Release the open SD audio file of the current track, if any.
  *

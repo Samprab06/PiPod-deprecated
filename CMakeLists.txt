@@ -78,6 +78,8 @@ endforeach()
 add_subdirectory(apps/display_test)
 add_subdirectory(apps/spi_overclock)
 add_subdirectory(apps/motion_test)
+add_subdirectory(apps/mpr121_display_test)
+add_subdirectory(apps/dac_i2c_test)
 
 # Breadboard bring-up tools (UART stdio only, no display required).
 if(TARGET storage AND TARGET media)

@@ -59,7 +59,9 @@ typedef struct {
     ui_track_info_t track; /**< Metadata, valid when has_track is set. */
     bool has_track;        /**< A track is loaded. */
     ui_play_state_t play;  /**< Playback state. */
+    ui_playback_notice_t notice; /**< Message shown in place of track details. */
     uint32_t position_ms;  /**< Playback position. */
+    char lyric[UI_LYRIC_MAX];
     uint8_t volume;        /**< Volume 0..100. */
     uint8_t battery;       /**< Battery 0..100. */
     bool charging;         /**< Charging flag. */
@@ -79,8 +81,6 @@ typedef enum {
     UI_SCR_MUSIC,      /**< Music sub-menu. */
     UI_SCR_LIST,       /**< Virtualised library list. */
     UI_SCR_NOW_PLAYING,/**< Now Playing screen. */
-    UI_SCR_SETTINGS,   /**< Settings screen. */
-    UI_SCR_ABOUT,      /**< Static About screen. */
 } ui_screen_kind_t;
 
 /** @brief One navigation stack level (docs/ui_spec.md: kind, parent, selection, scroll). */
@@ -124,9 +124,6 @@ typedef struct {
     bool charging;        /**< Draw a charge bolt. */
     bool shuffle;         /**< Shuffle mode active. */
     bool repeat;          /**< Repeat mode active. */
-    bool perf;            /**< Draw the FPS/CPU overlay. */
-    uint16_t fps;         /**< Measured rendered frames per second. */
-    uint8_t cpu;          /**< UI core load, percent. */
 } ui_status_t;
 
 /* ------------------------------------------------------------------------- */
@@ -244,16 +241,13 @@ void ui_menu_wheel(const ui_np_t *np, ui_screen_t *s, int ticks, int step);
 /** @brief Activate the selected row. */
 void ui_menu_activate(const ui_np_t *np, ui_screen_t *s);
 
-/** @brief Invalidate the rectangle of one row. */
-void ui_menu_invalidate_row(const ui_screen_t *s, uint32_t index);
-
 /** @brief Prefetch the visible window (also called by ui_menu_step). */
 void ui_menu_prefetch(const ui_np_t *np, ui_screen_t *s);
 
 /**
  * @brief Declare direct (flash DMA) layers for the static rows of a menu.
  *
- * Only Main/Music/Settings rows with a precomputed asset qualify, and only
+ * Only Main and Music rows with a precomputed asset qualify, and only
  * while the screen is settled (no scroll, highlight exactly on a row).
  */
 void ui_menu_direct_layers(const ui_np_t *np, const ui_screen_t *s);
@@ -271,39 +265,12 @@ void ui_menu_invalidate_view(const ui_np_t *np, const ui_screen_t *s);
 const char *ui_screen_title(const ui_np_t *np, const ui_screen_t *s);
 
 /* ------------------------------------------------------------------------- */
-/* ui_settings.c - settings and about                                        */
-/* ------------------------------------------------------------------------- */
-
-/** @brief Reset settings state to its defaults. Called once from ui_init(). */
-void ui_settings_init(void);
-
-/** @brief Adopt shuffle/repeat reported by the audio core. */
-void ui_settings_sync(const ui_np_t *np);
-
-/** @brief Row count of the settings screen. */
-uint32_t ui_settings_count(void);
-
-/** @brief Fill one settings row description. */
-void ui_settings_row(uint32_t index, ui_row_t *out);
-
-/** @brief Activate one settings row (SELECT). */
-void ui_settings_activate(const ui_np_t *np, uint32_t index);
-
-/** @brief Wheel handled in place (Backlight). @return true when consumed. */
-bool ui_settings_wheel(uint32_t selected, int ticks);
-
-/** @brief True when the FPS/CPU status overlay is enabled. */
-bool ui_settings_perf_overlay(void);
-
-/** @brief Draw the About screen translated by x_off. */
-void ui_settings_about_draw(gfx_canvas_t *c, int x_off);
-
-/* ------------------------------------------------------------------------- */
-/* ui_nowplaying.c - Now Playing, volume overlay, scrub mode                 */
+/* ui_nowplaying.c - Now Playing and scrub mode                 */
 /* ------------------------------------------------------------------------- */
 
 /** @brief Reset marquee/progress bookkeeping (track change or push). */
 void ui_nowplaying_reset(void);
+void ui_nowplaying_invalidate_lyric(void);
 
 /** @brief Advance marquee, overlay and scrub state; invalidate what changed. */
 void ui_nowplaying_step(const ui_np_t *np, ui_screen_t *s, float dt_s, uint32_t now_us);
@@ -318,7 +285,8 @@ void ui_nowplaying_direct_layers(const ui_np_t *np, const ui_screen_t *s);
 void ui_nowplaying_invalidate_view(const ui_np_t *np, const ui_screen_t *s);
 
 /** @brief Handle wheel ticks on Now Playing (volume or scrub seek). */
-void ui_nowplaying_wheel(const ui_np_t *np, int ticks, uint32_t now_us);
+void ui_nowplaying_wheel(const ui_np_t *np, int ticks, uint32_t captured_us,
+                         uint32_t frame_us);
 
 /** @brief SELECT on Now Playing: toggle scrub mode. */
 void ui_nowplaying_click(const ui_np_t *np, uint32_t now_us);

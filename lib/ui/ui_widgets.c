@@ -195,11 +195,6 @@ gfx_rect_t ui_rect_battery(void) {
     return r;
 }
 
-gfx_rect_t ui_rect_perf(void) {
-    gfx_rect_t r = {UI_RECT_PERF_X, UI_RECT_PERF_Y, UI_RECT_PERF_W, UI_RECT_PERF_H};
-    return r;
-}
-
 /* ------------------------------------------------------------------------- */
 /* Glyphs                                                                    */
 /* ------------------------------------------------------------------------- */
@@ -275,58 +270,6 @@ void ui_draw_glyph_repeat(gfx_canvas_t *c, int x, int y, gfx_color_t col) {
     gfx_fill_triangle(c, x + (UI_STATUS_MODE_W * 3) / 10, y,
                       x + (UI_STATUS_MODE_W * 8) / 10, y + 1,
                       x + (UI_STATUS_MODE_W * 3) / 10, y + 3, col);
-}
-
-static void glyph_fill(gfx_canvas_t *c, int x, int y, int w, int h, gfx_color_t col, uint8_t a) {
-    if (a == 0u || w <= 0 || h <= 0) {
-        return;
-    }
-    if (a >= 255u) {
-        gfx_fill_rect(c, x, y, w, h, col);
-    } else {
-        gfx_fill_rect_alpha(c, x, y, w, h, col, a);
-    }
-}
-
-/** Scale a 320-layout speaker coordinate to the active layout. */
-static int spk_px(int v) {
-    return (v * UI_VOL_SPK_NUM) / UI_VOL_SPK_DEN;
-}
-
-void ui_draw_glyph_speaker_alpha(gfx_canvas_t *c, int x, int y, bool high, gfx_color_t col,
-                                 uint8_t alpha) {
-    const int box_w = (high ? 18 : 12);
-    if (alpha == 0u || !ui_visible(c, x, y, spk_px(box_w), spk_px(14))) {
-        return;
-    }
-    /* Body plus a stair-stepped cone, all through glyph_fill so the fade works.
-     * Geometry is written in 320-layout units and scaled by UI_VOL_SPK_NUM/DEN
-     * so the 480 layout gets a 1.5x glyph without a second code path. */
-    glyph_fill(c, x + spk_px(0), y + spk_px(5), spk_px(3) < 1 ? 1 : spk_px(3),
-               spk_px(5) < 1 ? 1 : spk_px(5), col, alpha);
-    for (int i = 0; i < 6; i++) {
-        const int hh = 2 + i * 2;
-        glyph_fill(c, x + spk_px(2 + i), y + spk_px(7 - hh / 2), spk_px(1) < 1 ? 1 : spk_px(1),
-                   spk_px(hh) < 1 ? 1 : spk_px(hh), col, alpha);
-    }
-
-    static const int8_t arc1[7][2] = {{3, -3}, {4, -2}, {4, -1}, {4, 0}, {4, 1}, {4, 2}, {3, 3}};
-    static const int8_t arc2[11][2] = {{6, -5}, {7, -4}, {7, -3}, {7, -2}, {7, -1}, {7, 0},
-                                       {7, 1},  {7, 2},  {7, 3},  {7, 4},  {6, 5}};
-    const int cx = x + spk_px(7);
-    const int cy = y + spk_px(7);
-    for (size_t i = 0; i < sizeof arc1 / sizeof arc1[0]; i++) {
-        glyph_fill(c, cx + spk_px(arc1[i][0]), cy + spk_px(arc1[i][1]), 1, 1, col, alpha);
-    }
-    if (high) {
-        for (size_t i = 0; i < sizeof arc2 / sizeof arc2[0]; i++) {
-            glyph_fill(c, cx + spk_px(arc2[i][0]), cy + spk_px(arc2[i][1]), 1, 1, col, alpha);
-        }
-    }
-}
-
-void ui_draw_glyph_speaker(gfx_canvas_t *c, int x, int y, bool high, gfx_color_t col) {
-    ui_draw_glyph_speaker_alpha(c, x, y, high, col, 255u);
 }
 
 void ui_draw_glyph_chevron(gfx_canvas_t *c, int x, int y, gfx_color_t col) {
@@ -442,12 +385,6 @@ void ui_draw_status_bar(gfx_canvas_t *c, const ui_status_t *st) {
     if (st->has_track) {
         ui_draw_glyph_play(c, UI_STATUS_PLAY_X, UI_STATUS_PLAY_Y, st->play == UI_PLAY_PLAYING,
                            UI_COL_TEXT);
-    }
-    if (st->perf) {
-        char tmp[20];
-        (void)snprintf(tmp, sizeof tmp, "%u fps %u%%", (unsigned)st->fps, (unsigned)st->cpu);
-        ui_text(c, UI_FONT_SMALL, UI_STATUS_PERF_X, UI_STATUS_PERF_BASE, UI_STATUS_PERF_MAX_W, tmp,
-                UI_COL_TEXT_2);
     }
 
     ui_text_center(c, UI_FONT_STATUS, UI_SCREEN_W / 2, status_title_baseline(),

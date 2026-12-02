@@ -13,13 +13,11 @@ Assets (all `const`, so they live in flash, 4-byte aligned for the streamer):
   (a) status bar title area        UI_ASSET_TITLE_W x UI_ASSET_TITLE_H at
                                    (UI_ASSET_TITLE_X, UI_ASSET_TITLE_Y)
       One per static screen title. Only the title box is an asset; the left
-      (play glyph / FPS) and right (shuffle / repeat / battery) icon areas stay
+      (play glyph) and right (shuffle / repeat / battery) icon areas stay
       CPU-drawn because icons are drawn on top of their background.
 
   (b) static menu rows             320 x 27 (a whole row), normal + selected
-      For the Main and Music menus and the static "About" row of Settings.
-      Settings rows with a dynamic subtitle (backlight %, On/Off, clock) are
-      NOT precomputed.
+      For the Main and Music menus.
 
 The status bar and the rows use the palette/geometry from lib/ui (mirrored
 below, with the C symbols named in the comments); run the host simulator
@@ -134,9 +132,7 @@ def set_layout(layout: int) -> None:
 STATIC_TITLES = [
     "PiPod",
     "Music",
-    "Settings",
     "Now Playing",
-    "About",
     "Playlists",
     "Artists",
     "Albums",
@@ -144,19 +140,17 @@ STATIC_TITLES = [
 ]
 
 # (title, chevron) for every *static* row that is precomputed.
-# Main menu rows are "Music >", "Now Playing >", "Shuffle Songs", "Settings >"
+# Main menu rows are "Music >", "Now Playing >", and "Shuffle Songs".
 # (with/without a track only changes which of them are visible).
-# Music menu rows are all chevron rows. Settings: only About is static.
+# Music menu rows are all chevron rows.
 STATIC_ROWS: List[Tuple[str, bool]] = [
     ("Music", True),
     ("Now Playing", True),
     ("Shuffle Songs", False),
-    ("Settings", True),
     ("Playlists", True),
     ("Artists", True),
     ("Albums", True),
     ("Songs", True),
-    ("About", True),
 ]
 
 

@@ -33,6 +33,7 @@
 
 #include "display.h"
 #include "gfx_render.h"
+#include "fonts.h"
 #include "media_library.h"
 #include "storage.h"
 #include "ui.h"
@@ -104,7 +105,7 @@ static void clickwheel_ticks(int16_t ticks, void *user) {
 static void clickwheel_button(input_clickwheel_button_t button, bool down, void *user) {
     (void)user;
     static const ui_button_t map[] = {UI_BTN_COUNT, UI_BTN_MENU, UI_BTN_NEXT,
-        UI_BTN_PLAY_PAUSE, UI_BTN_PREV, UI_BTN_SELECT};
+        UI_BTN_WHEEL_BOTTOM, UI_BTN_PREV, UI_BTN_WHEEL_CENTRE};
     if ((unsigned)button < count_of(map)) (void)ui_post_button(map[button], down);
 }
 
@@ -115,28 +116,36 @@ static void init_mpr121(void) {
     cfg.sda_gpio = PIPOD_PIN_MPR121_SDA;
     cfg.scl_gpio = PIPOD_PIN_MPR121_SCL;
     cfg.irq_gpio = PIPOD_PIN_MPR121_IRQ;
-    cfg.address = PIPOD_MPR121_ADDRESS;
+    cfg.touch_threshold = PIPOD_MPR121_TOUCH_THRESHOLD;
+    cfg.release_threshold = PIPOD_MPR121_RELEASE_THRESHOLD;
     cfg.poll_interval_us = 5000;
     input_clickwheel_config_t wheel;
     input_clickwheel_dfrobot_config(&wheel);
     input_clickwheel_init(&s_clickwheel, &wheel, clickwheel_ticks, clickwheel_button, NULL);
     if (!input_mpr121_init(&cfg)) {
+        cfg.i2c_baud = 100000;
+        (void)input_mpr121_init(&cfg);
+    }
+    if (!input_mpr121_present()) {
         printf("[input] WARNING: MPR121 not found/configured (I2C %d); "
                "on-board buttons remain available\n",
                input_mpr121_last_i2c_error());
     } else {
-        printf("[input] MPR121 found at 0x%02X\n", input_mpr121_found_address());
+        printf("[input] MPR121 found at 0x%02X, %u kHz, touch %u/release %u\n",
+               (unsigned)input_mpr121_found_address(), (unsigned)(cfg.i2c_baud / 1000),
+               (unsigned)cfg.touch_threshold, (unsigned)cfg.release_threshold);
     }
-    printf("[input] DFRobot 8-pad ring, 45 deg/pad, reversed cable; ELE3 SELECT (no centre pad)\n");
-    printf("[input] top E5 MENU; right E11 NEXT; bottom E9 PLAY/PAUSE; left E7 PREV\n");
-    printf("[input] tap <=350 ms; hold down at 500 ms; move >25 deg scroll; 24 ticks/rev\n");
+    printf("[input] DFRobot wheel, reversed cable; pad 0 MENU, pad 2 NEXT, pad 6 PREV\n");
+    printf("[input] menus: pad 8 SELECT, pad 4 PLAY/PAUSE; Now Playing: pad 8 PLAY/PAUSE, pad 4 SCRUB\n");
+    printf("[input] tap <=350 ms; hold down at 500 ms; move >25 deg scroll; %u ticks/rev\n",
+           (unsigned)wheel.ticks_per_rev);
 }
 
 static void poll_mpr121(void) {
     input_mpr121_poll();
+    const uint16_t mask = input_mpr121_present() ? input_mpr121_touched_mask() : 0;
 #if PIPOD_TOUCH_DEBUG
     static uint16_t previous;
-    uint16_t mask = input_mpr121_touched_mask();
     if (mask != previous) {
         printf("[touch] ch mask 0x%04X pads {", mask);
         bool comma = false;
@@ -146,16 +155,10 @@ static void poll_mpr121(void) {
         printf("}\n"); previous = mask;
     }
 #endif
-    uint16_t delta[12] = {0};
-    bool valid = input_mpr121_present();
-    for (uint8_t i = 0; valid && i < 12; ++i) {
-        uint16_t baseline, filtered;
-        valid = input_mpr121_baseline(i, &baseline) &&
-                input_mpr121_filtered_data(i, &filtered);
-        if (valid) delta[i] = baseline > filtered ? baseline - filtered : 0;
-    }
-    input_clickwheel_feed(&s_clickwheel, delta,
-        valid ? input_mpr121_touched_mask() : 0, (uint32_t)(time_us_64() / 1000u));
+    uint16_t delta[12];
+    if (mask && !input_mpr121_read_deltas(delta)) return;
+    input_clickwheel_feed(&s_clickwheel, mask ? delta : NULL, mask,
+                          (uint32_t)(time_us_64() / 1000u));
 }
 
 /* --- core 1: display + UI ---------------------------------------------- */
@@ -190,18 +193,12 @@ static void ui_core_entry(void) {
     ui_init(&cfg);
     s_ui_ready = true;
 
-    absolute_time_t next_frame = get_absolute_time();
-    absolute_time_t last_stats = next_frame;
+    absolute_time_t last_stats = get_absolute_time();
 
     for (;;) {
+        const absolute_time_t frame_start = get_absolute_time();
         ui_task();
-
-        next_frame = delayed_by_us(next_frame, FRAME_INTERVAL_US);
-        if (time_reached(next_frame)) {
-            /* Fell more than a frame behind: re-phase instead of bursting. */
-            next_frame = delayed_by_us(get_absolute_time(), FRAME_INTERVAL_US);
-        }
-        sleep_until(next_frame);
+        sleep_until(delayed_by_us(frame_start, FRAME_INTERVAL_US));
 
         const absolute_time_t now = get_absolute_time();
         if (absolute_time_diff_us(last_stats, now) >= (int64_t)REPORT_INTERVAL_US) {
@@ -421,6 +418,28 @@ static void init_buttons(void) {
 
 /* --- main --------------------------------------------------------------- */
 
+static void draw_boot(gfx_canvas_t *canvas, void *user) {
+    const char *status = user;
+    const int center = GFX_SCREEN_W / 2;
+    const int base = GFX_SCREEN_H / 2;
+    const gfx_color_t accent = GFX_RGB(116, 196, 252);
+    gfx_fill(canvas, GFX_RGB(13, 25, 42));
+    gfx_fill_round_rect(canvas, center - 18, base - 53, 36, 4, 2, accent);
+    gfx_draw_text(canvas, &font_inter_28b,
+                  center - gfx_text_width(&font_inter_28b, "PiPod") / 2,
+                  base, "PiPod", GFX_RGB(247, 250, 255));
+    gfx_draw_text(canvas, &font_inter_14,
+                  center - gfx_text_width(&font_inter_14, status) / 2,
+                  base + 28, status, accent);
+}
+
+static void show_boot(const char *status) {
+    gfx_direct_begin_frame();
+    gfx_invalidate_all();
+    gfx_render(draw_boot, (void *)status);
+    display_wait_idle();
+}
+
 int main(void) {
     stdio_init_all();
     sleep_ms(100);
@@ -443,6 +462,10 @@ int main(void) {
     dcfg.pin_bl = (uint)PIPOD_PIN_DISPLAY_BL;
 #endif
     const bool display_ok = display_init(&dcfg);
+    if (display_ok) {
+        gfx_render_init();
+        show_boot("Starting up");
+    }
     display_selftest_t st = {0};
     const display_selftest_result_t selftest = display_self_test(&st);
 
@@ -464,10 +487,11 @@ int main(void) {
 
     init_buttons();
     init_mpr121();
-    printf("[input] buttons armed, DFRobot wheel 24 ticks/rev\n");
+    printf("[input] buttons armed\n");
 
-    /* Mount/scan the card, then the pack, then the demo tables. Must stay
-     * before core 1 exists: flash writes stall XIP. */
+    /* Try the card and then the pack. Scan before core 1 starts so the
+     * library can write its flash cache safely. */
+    if (display_ok) show_boot("Loading music library");
     init_media_library();
     /* Read the independent hardware dividers after SD mounting/fallback.
      * A missing card can leave SPI1 at its low initialisation clock. */
@@ -477,9 +501,7 @@ int main(void) {
            (unsigned long)spi_get_baudrate(spi1));
     player_set_library(g_library, g_media_active ? &g_media_lib : NULL);
 
-    /* Start the fake 1 ms audio tick only after the scan: the flash erase and
-     * UART report would otherwise show up as audio jitter in the first
-     * report window. */
+    if (display_ok) show_boot("Starting audio");
     const bool i2s_ok = i2s_out_init(); /* supply BCLK before enabling DAC PLL */
     const bool dac_ok = tlv_init();
     audio_output_init();
@@ -488,8 +510,7 @@ int main(void) {
 
     multicore_launch_core1(ui_core_entry);
 
-    /* sim_player publishes state through ui_set_*(); wait for ui_init() so the
-     * UI is already listening when the first values arrive. */
+    /* The player publishes through ui_set_*() after the UI has initialized. */
     uint32_t waited_ms = 0;
     while (!s_ui_ready) {
         sleep_ms(1);
@@ -498,7 +519,7 @@ int main(void) {
             printf("[ui] still waiting for core 1 to finish ui_init...\n");
         }
     }
-    player_init();
+    player_init(i2s_ok, dac_ok);
     printf("[ui] core 1 ready; library: %u artists, %u albums, %u songs, "
            "%u playlists (%s)\n",
            (unsigned)g_library->count(UI_LIST_ARTISTS, UI_ID_ALL, g_library->ctx),
@@ -512,6 +533,12 @@ int main(void) {
     bool player_report_pending = false;
 
     for (;;) {
+        if (time_reached(next_poll)) {
+            const absolute_time_t sample_start = get_absolute_time();
+            input_buttons_poll();
+            poll_mpr121();
+            next_poll = delayed_by_us(sample_start, POLL_INTERVAL_US);
+        }
         player_update();
 
         const absolute_time_t now = get_absolute_time();
@@ -527,11 +554,6 @@ int main(void) {
             player_report_pending = false;
         }
 
-        if (time_reached(next_poll)) {
-            input_buttons_poll();
-            poll_mpr121();
-            next_poll = delayed_by_us(get_absolute_time(), POLL_INTERVAL_US);
-        }
         sleep_us(200); /* audio producer runs faster than the 200Hz input poll */
     }
 }

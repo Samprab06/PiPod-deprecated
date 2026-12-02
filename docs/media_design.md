@@ -29,8 +29,9 @@ It opens the pack, derives `media_pack_cache_key()` from the TOC CRC and:
 2. **Cache miss**: `media_cache_reset()`, then for every file
    `media_meta_parse()` with a 4 KB static scratch. Albums are grouped by
    (album artist if set, else artist, album), case-insensitively. The first
-   track of an album that carries a picture is decoded once with
-   `media_art_decode_120()`; no picture / PNG / progressive / broken art gets
+   decodable embedded baseline JPEG is stored for each album. If one
+   track has missing, unsupported, or corrupt art, later tracks can still
+   supply the cover. After the scan, an album without a usable cover gets
    `media_art_placeholder_120()` seeded by a hash of artist+album. The cover is
    written to the cache (28,800 B, 4-byte aligned) only while the index reserve
    still fits. Track blocks (160 B each: metadata + title + artist) are

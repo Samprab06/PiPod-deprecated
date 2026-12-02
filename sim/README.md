@@ -55,7 +55,7 @@ layer path streams to the panel. `sim/stub/ili9341_sim.c` implements
 |---|---|
 | `docs/screenshots/*.png` | one screenshot per 320x240 scenario step (`01..10`, `11..15` in media mode) |
 | `docs/screenshots/480x320/*.png` | the same steps rendered by `--st7796` |
-| `docs/screenshots/contact_sheet.png` | 2x contact sheet of the ten UI screens (1x at 480x320) |
+| `docs/screenshots/contact_sheet.png` | 2x contact sheet of the UI scenario (1x at 480x320) |
 | `sim/out/frame_stats.csv` | per-frame `pixels,direct_px,strip_px,rects,bands,est_spi_ms` (320x240) |
 | `sim/out/frame_stats_480.csv` | the same for the 480x320 build |
 | `sim/out/frame_stats_media.csv` | the same for `--media` (320x240) |
@@ -80,9 +80,6 @@ reported with the first differing pixel and counted in the final summary.
 
 ## Notes
 
-- The Settings wheel is trapped on the Backlight row by `ui_settings_wheel()`,
-  so the scenario opens About through `ui_settings_activate()` directly. That
-  is a UI bug, not a simulator feature.
 - Media mode keeps `sim/out/media_flash.bin` between runs, so the first run is
   a full scan and later runs are cache hits. Delete the file to force a
   rescan, or change the pack (the key follows the pack TOC).

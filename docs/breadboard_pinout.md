@@ -99,15 +99,15 @@ keeps an independent generic 11-pad default for tests/other applications.
 
 | Wheel pad | Clock position | MPR121 channel (11-n) | Tap / hold |
 |---|---|---|---|
-| 6 | 12:00 | ELE5 | MENU |
-| 7 | 1:30 | ELE4 | None / scroll |
-| 0 | 3:00 | ELE11 | NEXT |
-| 1 | 4:30 | ELE10 | None / scroll |
-| 2 | 6:00 | ELE9 | PLAY/PAUSE |
-| 3 | 7:30 | ELE8 | None / scroll |
-| 4 | 9:00 | ELE7 | PREV |
-| 5 | 10:30 | ELE6 | None / scroll |
-| cable pin 8 | Centre (no physical pad) | ELE3 | SELECT |
+| 0 | 12:00 | ELE11 | MENU |
+| 1 | 1:30 | ELE10 | None / scroll |
+| 2 | 3:00 | ELE9 | NEXT |
+| 3 | 4:30 | ELE8 | None / scroll |
+| 4 | 6:00 | ELE7 | Play/Pause in menus, toggle scrubbing on Now Playing |
+| 5 | 7:30 | ELE6 | None / scroll |
+| 6 | 9:00 | ELE5 | PREV |
+| 7 | 10:30 | ELE4 | None / scroll |
+| cable pin 8 | Centre input | ELE3 | Select in menus, Play/Pause on Now Playing |
 | cable pins 9..11 | Unused | ELE2..ELE0 | None |
 
 | Gesture | Decoder output |
@@ -117,15 +117,16 @@ keeps an independent generic 11-pad default for tests/other applications.
 | Compass touch moves >25° before hold commits | Scroll only; flush ticks accumulated since first movement, no button |
 | Starts on non-compass ring pad | Scroll immediately from first movement |
 | Clockwise / counter-clockwise slide | Positive / negative ticks, wrap-safe across 359°→0° |
-| Centre press / release | SELECT DOWN / UP; cancel ring candidate/hold and suppress ring while centre touched |
+| Centre press / release | Centre button DOWN / UP; cancel ring candidate/hold and suppress ring while centre touched |
 
 Release between 350 and 500 ms produces no event. A committed hold stays a
 button until release (later movement does not scroll). UI long-press timing
 starts at the emitted DOWN, so the default 600 ms UI threshold fires about
-1100 ms after initial ring contact. NEXT/PREV seek, MENU goes home; PLAY's
-long action is whatever the UI implements (no new power menu is added).
+1100 ms after initial ring contact. NEXT/PREV seek and MENU goes home.
+Long presses on the centre and bottom inputs have no action. On Now Playing,
+turning the wheel seeks while scrubbing is active.
 
-DFRobot config (`input_clickwheel_dfrobot_config`): 24 ticks/rev, 4° reversal
+DFRobot config (`input_clickwheel_dfrobot_config`): 10 ticks/rev, 4° reversal
 hysteresis, 25° movement threshold, 350 ms tap, 500 ms hold, delta threshold
 6 sensor counts. Weighted circular centroid uses baseline−filtered (clamped
 at zero) on touched ring electrodes. Both apps poll at approximately 200 Hz.
@@ -197,9 +198,9 @@ and real player status are printed every five seconds.
 |---|---|---|
 | VIN | **5 V / VBUS** | Needed for class-D speaker power |
 | GND | GND | Common ground |
-| IO / GPIO1 / INT1 | GP13 input | Headset insert/remove interrupt, not raw jack switch |
+| IO / GPIO1 / INT1 | Optional GP13 connection | The breadboard firmware polls jack status over I²C |
 | RST | GP15 output | Active low, reset before register access |
-| SDA | GP16 | I2C0, 400 kHz; breakout has 10k pullups |
+| SDA | GP16 | I2C0, 100 kHz; breakout has 10k pullups |
 | SCL | GP17 | I2C0, separate from touch bus |
 | DIN | GP18 | I2S data input to DAC |
 | WSEL / LRCLK | GP19 | I2S frame select |
@@ -214,8 +215,9 @@ and real player status are printed every five seconds.
 Philips I2S uses 32-bit slots containing signed 16-bit samples in the upper
 16 bits (lower bits zero); DAC word length is 32 bits. The DAC automatically
 switches between stereo headphones and mono (L+R)/2 speaker, muting before
-routing/power changes and settling before unmute. IRQ handlers do no I2C;
-core 0 checks status, debounces ~150 ms, and polls every 250 ms as fallback.
+routing and power changes. Core 0 polls jack status every 100 ms and debounces
+changes for about 150 ms. It waits for the selected driver to settle before
+powering the DAC channels and restoring audio.
 Start at low volume; use adequate 5 V power and local decoupling. Analog
 pop suppression and jack detection still need verification on the board.
 
@@ -230,7 +232,7 @@ pop suppression and jack detection still need verification on the board.
    MOSI GP31 → GP11.
 4. Wire DFRobot to GP6/GP7/GP12, VIN=3V3, ADDR pulled high (0x5B).
 5. Optionally reconnect only three TTP223 pads to GP27–29 for `touchpad_test`.
-6. Keep on-board GP21/GP26 unchanged. Connect DAC GP13, GP15–20 as above.
+6. Connect DAC GP15–20 as above.
 7. Check continuity, 3V3/GND and shorts before powering up. Flash the correct
    display UF2 and inspect UART diagnostics; test SD separately with `sd_test`.
 

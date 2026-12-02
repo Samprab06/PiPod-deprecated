@@ -1,14 +1,12 @@
 /**
  * @file ui_nowplaying.c
- * @brief Now Playing screen: artwork, marquee title, progress, volume, scrub.
+ * @brief Now Playing screen: artwork, marquee title, progress, scrub.
  *
  * The screen owns no dynamic memory: the album art comes from the library
  * provider (scaled to 120x120 with nearest-neighbour sampling and given a soft
  * mirrored reflection), the title marquees when it is wider than its column,
  * and the progress bar is redrawn only when the displayed pixel or second
- * changes. The volume overlay replaces the bar for 1.5 s after a wheel tick and
- * fades back over 150 ms; scrub mode seeks with a diamond knob and a 10 Hz
- * command debounce.
+ * changes. Scrub mode seeks with a diamond knob and a 10 Hz command debounce.
  */
 
 #include "ui_internal.h"
@@ -20,13 +18,8 @@
 #include "ui_anim.h"
 #include "ui_widgets.h"
 
-/* Layout comes from ui_layout.h: UI_ART_*, UI_BAR_*, UI_PROGRESS_*, UI_NP_*.
- * The volume overlay replaces exactly the progress block; both that overlay and
- * the normal bar/labels invalidate and repaint the same rectangle, otherwise a
- * narrower overlay rect leaves the labels half erased. */
+/* Layout comes from ui_layout.h: UI_ART_*, UI_BAR_*, UI_PROGRESS_*, UI_NP_*. */
 
-#define VOL_TIMEOUT_US 1500000u
-#define VOL_FADE_S 0.15f
 #define SCRUB_IDLE_US 2000000u
 #define SCRUB_DEBOUNCE_US 100000u
 #define SCRUB_FAST_MS 10000
@@ -57,14 +50,6 @@ static struct {
     int32_t drawn_second;
     uint32_t drawn_dur;
 
-    /* Volume overlay. */
-    bool vol_active;
-    bool vol_fading;
-    float vol_fade;
-    uint32_t vol_last_us;
-    uint8_t vol_value;
-    uint8_t vol_seen;
-
     /* Scrub. */
     bool scrubbing;
     uint32_t scrub_pos;
@@ -90,6 +75,15 @@ static gfx_rect_t title_rect(void) {
 static gfx_rect_t track_text_rect(void) {
     gfx_rect_t r = {UI_NP_TITLE_COL_X, UI_NP_TEXT_RECT_Y, UI_NP_TITLE_COL_W, UI_NP_TEXT_RECT_H};
     return r;
+}
+
+static gfx_rect_t lyric_rect(void) {
+    const int y = UI_NP_ALBUM_BASE + 5;
+    return (gfx_rect_t){UI_NP_TITLE_COL_X, y, UI_NP_TITLE_COL_W, UI_PROGRESS_Y - y};
+}
+
+void ui_nowplaying_invalidate_lyric(void) {
+    ui_invalidate(lyric_rect());
 }
 
 static gfx_rect_t progress_rect(void) {
@@ -188,6 +182,32 @@ static void draw_reflection(gfx_canvas_t *c, const gfx_image_t *img, int ax) {
     }
 }
 
+static void draw_lyric(gfx_canvas_t *c, const char *text, int x_off) {
+    if (!text[0]) return;
+    const gfx_rect_t r = lyric_rect();
+    if (!ui_visible(c, r.x + x_off, r.y, r.w, r.h)) return;
+
+    char line[UI_LYRIC_MAX];
+    ui_ascii(text, line, sizeof line);
+    char *rest = NULL;
+    if (gfx_text_width(UI_FONT_SMALL, line) > r.w) {
+        for (char *p = line; *p; ++p) {
+            if (*p != ' ') continue;
+            *p = '\0';
+            const bool fits = gfx_text_width(UI_FONT_SMALL, line) <= r.w;
+            *p = ' ';
+            if (!fits) break;
+            rest = p;
+        }
+        if (rest) *rest++ = '\0';
+    }
+    const int spacing = UI_LAYOUT_LARGE ? 20 : 16;
+    ui_text(c, UI_FONT_SMALL, r.x + x_off, r.y + spacing, r.w, line, UI_COL_TEXT);
+    if (rest && r.h >= 2 * spacing + 3) {
+        ui_text(c, UI_FONT_SMALL, r.x + x_off, r.y + 2 * spacing, r.w, rest, UI_COL_TEXT);
+    }
+}
+
 static void draw_art(gfx_canvas_t *c, const ui_np_t *np, int x_off) {
     const int ax = UI_ART_X + x_off;
     if (ui_visible(c, ax - 2, UI_ART_Y - 2, UI_ART_SIZE + 4, UI_ART_SIZE + 4)) {
@@ -224,56 +244,6 @@ static void draw_art(gfx_canvas_t *c, const ui_np_t *np, int x_off) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* Volume overlay                                                            */
-/* ------------------------------------------------------------------------- */
-
-static void glyph_fill(gfx_canvas_t *c, int x, int y, int w, int h, gfx_color_t col, uint8_t a) {
-    if (a == 0u || w <= 0 || h <= 0) {
-        return;
-    }
-    if (a >= 255u) {
-        gfx_fill_rect(c, x, y, w, h, col);
-    } else {
-        gfx_fill_rect_alpha(c, x, y, w, h, col, a);
-    }
-}
-
-static void draw_volume(gfx_canvas_t *c, int x_off, uint8_t alpha) {
-    const gfx_rect_t r = progress_rect();
-    if (!ui_visible(c, r.x + x_off, r.y, r.w, r.h)) {
-        return;
-    }
-    gfx_fill_rect_alpha(c, r.x + x_off, r.y, r.w, r.h, UI_COL_BG, alpha);
-
-    ui_draw_glyph_speaker_alpha(c, UI_VOL_SPK_LOW_X + x_off, UI_VOL_SPK_Y, false, UI_COL_TEXT,
-                                alpha);
-    ui_draw_glyph_speaker_alpha(c, UI_VOL_SPK_HIGH_X + x_off, UI_VOL_SPK_Y, true, UI_COL_TEXT,
-                                alpha);
-
-    const int x = UI_VOL_BAR_X + x_off;
-    const int y = UI_BAR_Y;
-    const int w = UI_VOL_BAR_W;
-    int fill = (int)(((uint32_t)w * (uint32_t)s_np.vol_value) / 100u);
-    if (fill < 0) {
-        fill = 0;
-    }
-    if (fill > w) {
-        fill = w;
-    }
-    if (alpha >= 255u) {
-        gfx_fill_round_rect(c, x, y, w, UI_BAR_H, UI_BAR_H / 2, UI_COL_TRACK);
-        if (fill > 0) {
-            gfx_fill_round_rect(c, x, y, fill, UI_BAR_H, UI_BAR_H / 2, UI_COL_SEL_BOT);
-        }
-    } else {
-        glyph_fill(c, x, y, w, UI_BAR_H, UI_COL_TRACK, alpha);
-        if (fill > 0) {
-            glyph_fill(c, x, y, fill, UI_BAR_H, UI_COL_SEL_BOT, alpha);
-        }
-    }
-}
-
-/* ------------------------------------------------------------------------- */
 /* Public (internal) API                                                     */
 /* ------------------------------------------------------------------------- */
 
@@ -291,57 +261,34 @@ void ui_nowplaying_reset(void) {
     s_np.drawn_px = -1;
     s_np.drawn_second = -1;
     s_np.drawn_dur = 0;
-    s_np.vol_active = false;
-    s_np.vol_fading = false;
-    s_np.vol_fade = 0.0f;
-    s_np.vol_value = 0;
-    s_np.vol_seen = 0;
     s_np.scrubbing = false;
 }
 
-void ui_nowplaying_wheel(const ui_np_t *np, int ticks, uint32_t now_us) {
-    if (np == NULL || ticks == 0 || !np->has_track) {
+void ui_nowplaying_wheel(const ui_np_t *np, int ticks, uint32_t captured_us,
+                         uint32_t frame_us) {
+    if (np == NULL || ticks == 0 || !np->has_track || !s_np.scrubbing) {
         return;
     }
+    const uint32_t since_tick = captured_us - s_np.scrub_tick_us;
+    const int step = (since_tick && since_tick < 60000u) ? SCRUB_FAST_MS : SCRUB_SLOW_MS;
+    s_np.scrub_tick_us = captured_us;
+    s_np.scrub_last_us = frame_us;
 
-    if (s_np.scrubbing) {
-        const uint32_t since_tick = now_us - s_np.scrub_tick_us;
-        const int step = (since_tick < 60000u) ? SCRUB_FAST_MS : SCRUB_SLOW_MS;
-        s_np.scrub_tick_us = now_us;
-        s_np.scrub_last_us = now_us;
-
-        int32_t pos = (int32_t)s_np.scrub_pos + ticks * step;
-        if (pos < 0) {
-            pos = 0;
-        }
-        if ((uint32_t)pos > np->track.duration_ms) {
-            pos = (int32_t)np->track.duration_ms;
-        }
-        s_np.scrub_pos = (uint32_t)pos;
-
-        if ((uint32_t)(now_us - s_np.scrub_sent_us) >= SCRUB_DEBOUNCE_US) {
-            ui_shared_post_simple(UI_CMD_SEEK, pos);
-            s_np.scrub_sent = (uint32_t)pos;
-            s_np.scrub_sent_valid = true;
-            s_np.scrub_sent_us = now_us;
-        }
-        return;
+    int32_t pos = (int32_t)s_np.scrub_pos + ticks * step;
+    if (pos < 0) {
+        pos = 0;
     }
+    if ((uint32_t)pos > np->track.duration_ms) {
+        pos = (int32_t)np->track.duration_ms;
+    }
+    s_np.scrub_pos = (uint32_t)pos;
 
-    int vol = (int)s_np.vol_value + ticks * 2;
-    if (vol < 0) {
-        vol = 0;
+    if ((uint32_t)(frame_us - s_np.scrub_sent_us) >= SCRUB_DEBOUNCE_US) {
+        ui_shared_post_simple(UI_CMD_SEEK, pos);
+        s_np.scrub_sent = (uint32_t)pos;
+        s_np.scrub_sent_valid = true;
+        s_np.scrub_sent_us = frame_us;
     }
-    if (vol > 100) {
-        vol = 100;
-    }
-    s_np.vol_value = (uint8_t)vol;
-    s_np.vol_active = true;
-    s_np.vol_fading = false;
-    s_np.vol_fade = 1.0f;
-    s_np.vol_last_us = now_us;
-    ui_invalidate(progress_rect());
-    ui_shared_post_simple(UI_CMD_SET_VOLUME, vol);
 }
 
 void ui_nowplaying_direct_layers(const ui_np_t *np, const ui_screen_t *s) {
@@ -411,8 +358,6 @@ void ui_nowplaying_step(const ui_np_t *np, ui_screen_t *s, float dt_s, uint32_t 
         s_np.drawn_px = -1;
         s_np.drawn_second = -1;
         s_np.drawn_dur = 0;
-        s_np.vol_value = np->volume;
-        s_np.vol_seen = np->volume;
         s_np.scrubbing = false;
         ui_invalidate(track_text_rect());
         ui_invalidate(reflection_rect());
@@ -428,14 +373,6 @@ void ui_nowplaying_step(const ui_np_t *np, ui_screen_t *s, float dt_s, uint32_t 
 
     if (!np->has_track) {
         return;
-    }
-
-    /* The overlay value follows the audio side whenever it is not on screen. */
-    if (np->volume != s_np.vol_seen) {
-        s_np.vol_seen = np->volume;
-    }
-    if (!s_np.vol_active) {
-        s_np.vol_value = np->volume;
     }
 
     /* Marquee: 30 px/s with a 1.5 s pause at each end. */
@@ -507,24 +444,6 @@ void ui_nowplaying_step(const ui_np_t *np, ui_screen_t *s, float dt_s, uint32_t 
         s_np.drawn_dur = dur;
         ui_invalidate(progress_rect());
     }
-
-    /* Volume overlay timeout and 150 ms fade. */
-    if (s_np.vol_active) {
-        if (!s_np.vol_fading) {
-            if ((uint32_t)(now_us - s_np.vol_last_us) >= VOL_TIMEOUT_US) {
-                s_np.vol_fading = true;
-                s_np.vol_fade = 1.0f;
-            }
-        } else {
-            s_np.vol_fade -= dt_s / VOL_FADE_S;
-            if (s_np.vol_fade <= 0.0f) {
-                s_np.vol_fade = 0.0f;
-                s_np.vol_active = false;
-                s_np.vol_fading = false;
-            }
-            ui_invalidate(progress_rect());
-        }
-    }
 }
 
 /* ------------------------------------------------------------------------- */
@@ -542,12 +461,30 @@ void ui_nowplaying_draw(gfx_canvas_t *c, const ui_np_t *np, const ui_screen_t *s
     gfx_fill_rect(c, x_off, UI_CONTENT_Y, UI_SCREEN_W, UI_CONTENT_H, UI_COL_BG);
 
     if (!np->has_track) {
-        ui_text_center(c, UI_FONT_TITLE, UI_SCREEN_W / 2 + x_off, UI_NP_EMPTY_BASE, 0,
-                       "Nothing playing", UI_COL_TEXT_2);
+        const char *message = "Nothing playing";
+        switch (np->notice) {
+        case UI_PLAYBACK_NOTICE_STARTING: message = "Opening song..."; break;
+        case UI_PLAYBACK_NOTICE_NO_TRACK: message = "No song available"; break;
+        case UI_PLAYBACK_NOTICE_UNSUPPORTED: message = "Unsupported format or rate"; break;
+        case UI_PLAYBACK_NOTICE_READ_FAILED: message = "Could not read song"; break;
+        case UI_PLAYBACK_NOTICE_SD_UNAVAILABLE: message = "SD card unavailable"; break;
+        case UI_PLAYBACK_NOTICE_AUDIO_FAILED: message = "Audio setup failed"; break;
+        case UI_PLAYBACK_NOTICE_DAC_UNREACHABLE: message = "DAC not responding"; break;
+        case UI_PLAYBACK_NOTICE_SPEAKER_FAILED: message = "Speaker power fault"; break;
+        default: break;
+        }
+        const int center = UI_SCREEN_W / 2 + x_off;
+        if (np->track.title[0]) {
+            ui_text_center(c, UI_FONT_TITLE, center, UI_NP_EMPTY_BASE - 20,
+                           UI_SCREEN_W - 32, np->track.title, UI_COL_TEXT);
+        }
+        ui_text_center(c, UI_FONT_BODY, center, UI_NP_EMPTY_BASE + 10, UI_SCREEN_W - 32,
+                       message, UI_COL_TEXT_2);
         return;
     }
 
     draw_art(c, np, x_off);
+    draw_lyric(c, np->lyric, x_off);
 
     if (np->track.queue_length > 0u) {
         char idx[24];
@@ -579,31 +516,16 @@ void ui_nowplaying_draw(gfx_canvas_t *c, const ui_np_t *np, const ui_screen_t *s
 
     const uint32_t pos = s_np.scrubbing ? s_np.scrub_pos : np->position_ms;
     const uint32_t dur = np->track.duration_ms;
-    const bool overlay = s_np.vol_active && s_np.vol_fade > 0.0f;
     const gfx_rect_t block = progress_rect();
     if (ui_visible(c, block.x + x_off, block.y, block.w, block.h)) {
-        if (!overlay) {
-            /* Overlay hidden: the whole progress block, labels included. */
-            ui_draw_progress(c, UI_BAR_X + x_off, UI_BAR_Y, UI_BAR_W, UI_BAR_H, pos, dur,
-                             s_np.scrubbing);
+        ui_draw_progress(c, UI_BAR_X + x_off, UI_BAR_Y, UI_BAR_W, UI_BAR_H, pos, dur,
+                         s_np.scrubbing);
 
-            char buf[16];
-            ui_format_time(buf, sizeof buf, pos, false);
-            ui_text(c, UI_FONT_SMALL, UI_BAR_X + x_off, UI_BAR_LABEL_BASE, 90, buf, UI_COL_TEXT_2);
-            ui_format_time(buf, sizeof buf, (dur > pos) ? (dur - pos) : 0u, true);
-            ui_text_right(c, UI_FONT_SMALL, UI_BAR_X + UI_BAR_W + x_off, UI_BAR_LABEL_BASE, 90, buf,
-                          UI_COL_TEXT_2);
-        } else {
-            /* Overlay visible: it replaces the block (bar and both time
-             * labels) inside the one shared rect; labels are not drawn at
-             * all, so no half-erased glyphs can survive at any alpha. */
-            uint8_t alpha = 255u;
-            if (s_np.vol_fading) {
-                alpha = (uint8_t)(s_np.vol_fade * 255.0f + 0.5f);
-            }
-            if (alpha > 0u) {
-                draw_volume(c, x_off, alpha);
-            }
-        }
+        char buf[16];
+        ui_format_time(buf, sizeof buf, pos, false);
+        ui_text(c, UI_FONT_SMALL, UI_BAR_X + x_off, UI_BAR_LABEL_BASE, 90, buf, UI_COL_TEXT_2);
+        ui_format_time(buf, sizeof buf, (dur > pos) ? (dur - pos) : 0u, true);
+        ui_text_right(c, UI_FONT_SMALL, UI_BAR_X + UI_BAR_W + x_off, UI_BAR_LABEL_BASE, 90, buf,
+                      UI_COL_TEXT_2);
     }
 }

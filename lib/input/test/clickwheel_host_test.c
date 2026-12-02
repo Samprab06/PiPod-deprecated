@@ -89,19 +89,35 @@ int main(void) {
     input_clickwheel_feed(&second, NULL, 0, 220); assert(edges == 2 && !last_down);
     input_clickwheel_dfrobot_config(&cfg);
     assert(cfg.ring_count == 8 && cfg.centre == 3);
+    assert(cfg.ticks_per_rev == 10);
+    for (unsigned k = 0; k < cfg.ring_count; ++k) assert(cfg.ring[k] == 11 - k);
     total = edges = 0;
     input_clickwheel_init(&w, &cfg, wheel, button, NULL);
     for (unsigned k = 0; k <= 16; ++k) pad(cfg.ring[k % 8], k * 20);
     pad(12, 400);
-    assert(total > 40 && edges == 0);
+    assert(total == 20 && edges == 0);
+    total = edges = 0;
+    input_clickwheel_init(&w, &cfg, wheel, button, NULL);
+    pad(cfg.ring[0], 0);
+    pad(12, 15); /* a brief break between pads should keep the gesture */
+    pad(cfg.ring[1], 30);
+    assert(total == 1 && edges == 0);
+    pad(12, 40);
+    pad(cfg.ring[2], 60);
+    assert(total == 2 && edges == 0);
+    pad(12, 70);
+    pad(12, 95);
+    assert(!w.active && edges == 0);
     const unsigned taps[] = {11, 5, 9, 7, 3, 4, 10, 8, 6};
-    const input_clickwheel_button_t expected[] = {CLICKWHEEL_NEXT, CLICKWHEEL_MENU,
-        CLICKWHEEL_PLAY_PAUSE, CLICKWHEEL_PREV, CLICKWHEEL_SELECT,
+    const input_clickwheel_button_t expected[] = {CLICKWHEEL_MENU, CLICKWHEEL_PREV,
+        CLICKWHEEL_NEXT, CLICKWHEEL_PLAY_PAUSE, CLICKWHEEL_SELECT,
         CLICKWHEEL_NONE, CLICKWHEEL_NONE, CLICKWHEEL_NONE, CLICKWHEEL_NONE};
     for (unsigned k = 0; k < sizeof(taps)/sizeof(taps[0]); ++k) {
         total = edges = 0;
         input_clickwheel_init(&w, &cfg, wheel, button, NULL);
         pad(taps[k], 0); pad(12, 100);
+        if (taps[k] != cfg.centre) assert(edges == 0);
+        pad(12, 125);
         assert(edges == (expected[k] == CLICKWHEEL_NONE ? 0 : 2));
         if (edges) assert(last == expected[k] && !last_down);
         assert(total == 0);

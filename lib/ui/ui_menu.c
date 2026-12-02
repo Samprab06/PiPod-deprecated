@@ -3,7 +3,7 @@
  * @brief Generic menu/list screen for the static menus and the library lists.
  *
  * One implementation drives the root "PiPod" menu, the Music sub-menu, the
- * Settings screen and every virtualised library list (Artists, Albums, Songs,
+ * virtualised library lists (Artists, Albums, Songs,
  * Playlists). Rows come from a static table or from the ui_library_t provider
  * through a small ring cache keyed by (list, parent, index). Only the visible
  * window is ever requested, per docs/ui_spec.md.
@@ -98,11 +98,9 @@ static gfx_rect_t content_rect(void) {
 static uint32_t menu_row_count(const ui_np_t *np, const ui_screen_t *s) {
     switch (s->kind) {
     case UI_SCR_MAIN:
-        return np->has_track ? 4u : 3u;
+        return np->has_track ? 3u : 2u;
     case UI_SCR_MUSIC:
         return (uint32_t)(sizeof s_music_rows / sizeof s_music_rows[0]);
-    case UI_SCR_SETTINGS:
-        return ui_settings_count();
     case UI_SCR_LIST:
         return s->count;
     default:
@@ -132,9 +130,6 @@ static void menu_row_view(const ui_np_t *np, const ui_screen_t *s, uint32_t idx,
             out->flags = UI_ROW_CHEVRON;
         } else if ((np->has_track && idx == 2u) || (!np->has_track && idx == 1u)) {
             out->title = "Shuffle Songs";
-        } else {
-            out->title = "Settings";
-            out->flags = UI_ROW_CHEVRON;
         }
         break;
 
@@ -143,10 +138,6 @@ static void menu_row_view(const ui_np_t *np, const ui_screen_t *s, uint32_t idx,
             out->title = s_music_rows[idx];
             out->flags = UI_ROW_CHEVRON;
         }
-        break;
-
-    case UI_SCR_SETTINGS:
-        ui_settings_row(idx, out);
         break;
 
     case UI_SCR_LIST: {
@@ -222,7 +213,7 @@ void ui_menu_prefetch(const ui_np_t *np, ui_screen_t *s) {
 /* ------------------------------------------------------------------------- */
 
 void ui_menu_step(const ui_np_t *np, ui_screen_t *s, float dt_s) {
-    if (s->kind == UI_SCR_NOW_PLAYING || s->kind == UI_SCR_ABOUT) {
+    if (s->kind == UI_SCR_NOW_PLAYING) {
         return;
     }
 
@@ -290,11 +281,6 @@ void ui_menu_wheel(const ui_np_t *np, ui_screen_t *s, int ticks, int step) {
     if (ticks == 0 || s == NULL) {
         return;
     }
-    if (s->kind == UI_SCR_SETTINGS && ui_settings_wheel(s->selected, ticks)) {
-        ui_menu_invalidate_row(s, s->selected);
-        return;
-    }
-
     const uint32_t count = menu_row_count(np, s);
     if (count == 0u) {
         return;
@@ -318,24 +304,12 @@ void ui_menu_activate(const ui_np_t *np, ui_screen_t *s) {
 
     switch (s->kind) {
     case UI_SCR_MAIN:
-        if (np->has_track) {
-            if (idx == 0u) {
-                (void)ui_nav_push(UI_SCR_MUSIC);
-            } else if (idx == 1u) {
-                ui_nav_push_now_playing();
-            } else if (idx == 2u) {
-                ui_shared_post_simple(UI_CMD_SHUFFLE_ALL, 0);
-            } else {
-                (void)ui_nav_push(UI_SCR_SETTINGS);
-            }
-        } else {
-            if (idx == 0u) {
-                (void)ui_nav_push(UI_SCR_MUSIC);
-            } else if (idx == 1u) {
-                ui_shared_post_simple(UI_CMD_SHUFFLE_ALL, 0);
-            } else {
-                (void)ui_nav_push(UI_SCR_SETTINGS);
-            }
+        if (idx == 0u) {
+            (void)ui_nav_push(UI_SCR_MUSIC);
+        } else if (np->has_track && idx == 1u) {
+            ui_nav_push_now_playing();
+        } else if (idx == (np->has_track ? 2u : 1u)) {
+            ui_shared_post_simple(UI_CMD_SHUFFLE_ALL, 0);
         }
         break;
 
@@ -356,11 +330,6 @@ void ui_menu_activate(const ui_np_t *np, ui_screen_t *s) {
         default:
             break;
         }
-        break;
-
-    case UI_SCR_SETTINGS:
-        ui_settings_activate(np, idx);
-        ui_menu_invalidate_row(s, idx);
         break;
 
     case UI_SCR_LIST: {
@@ -405,15 +374,6 @@ void ui_menu_activate(const ui_np_t *np, ui_screen_t *s) {
     }
 }
 
-void ui_menu_invalidate_row(const ui_screen_t *s, uint32_t index) {
-    if (s == NULL) {
-        return;
-    }
-    const int y = UI_LIST_Y + (int)index * UI_ROW_H - (int)(s->scroll_px + 0.5f);
-    gfx_rect_t r = {0, (int16_t)y, UI_SCREEN_W, UI_ROW_H};
-    ui_invalidate(r);
-}
-
 /* ------------------------------------------------------------------------- */
 /* Direct layers (flash -> panel DMA)                                        */
 /* ------------------------------------------------------------------------- */
@@ -422,7 +382,7 @@ void ui_menu_invalidate_row(const ui_screen_t *s, uint32_t index) {
  * scroll, so a row sits at a fixed y; the highlight must be exactly on a row,
  * otherwise the moving gradient has to be strip-rendered. */
 static bool menu_rows_settled(const ui_screen_t *s) {
-    if (s->kind != UI_SCR_MAIN && s->kind != UI_SCR_MUSIC && s->kind != UI_SCR_SETTINGS) {
+    if (s->kind != UI_SCR_MAIN && s->kind != UI_SCR_MUSIC) {
         return false;
     }
     if (s->scroll != 0 || s->scroll_px != 0.0f) {
@@ -514,10 +474,6 @@ const char *ui_screen_title(const ui_np_t *np, const ui_screen_t *s) {
         return "PiPod";
     case UI_SCR_MUSIC:
         return "Music";
-    case UI_SCR_SETTINGS:
-        return "Settings";
-    case UI_SCR_ABOUT:
-        return "About";
     case UI_SCR_NOW_PLAYING:
         return "Now Playing";
     case UI_SCR_LIST:
@@ -544,7 +500,7 @@ void ui_menu_draw(gfx_canvas_t *c, const ui_np_t *np, const ui_screen_t *s, int 
     if (c == NULL || np == NULL || s == NULL) {
         return;
     }
-    if (s->kind == UI_SCR_NOW_PLAYING || s->kind == UI_SCR_ABOUT) {
+    if (s->kind == UI_SCR_NOW_PLAYING) {
         return;
     }
     if (!ui_visible(c, x_off, UI_CONTENT_Y, UI_SCREEN_W, UI_CONTENT_H)) {

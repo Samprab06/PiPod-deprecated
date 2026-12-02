@@ -28,10 +28,10 @@ extern "C" {
 #define UI_ASSET_ROW_W 320
 #define UI_ASSET_ROW_H 27
 
-#define UI_ASSETS_TITLE_COUNT 9u
-#define UI_ASSETS_ROW_COUNT 9u
-/* Bytes of pixel data; the gfx_image_t descriptors add 216 B. */
-#define UI_ASSETS_FLASH_BYTES 359640u
+#define UI_ASSETS_TITLE_COUNT 7u
+#define UI_ASSETS_ROW_COUNT 7u
+/* Bytes of pixel data; the gfx_image_t descriptors add 168 B. */
+#define UI_ASSETS_FLASH_BYTES 279720u
 
 /**
  * \brief Precomputed status bar title box for a screen title.

@@ -221,6 +221,21 @@ bool input_mpr121_baseline(uint8_t electrode, uint16_t *value) {
     return true;
 }
 
+bool input_mpr121_read_deltas(uint16_t deltas[12]) {
+    uint8_t filtered[24], baseline[12];
+    const uint8_t count = s_cfg.electrode_count;
+    if (!s_present || !deltas ||
+        !read_regs(0x04, filtered, 2u * count) ||
+        !read_regs(0x1E, baseline, count)) return false;
+    memset(deltas, 0, 12 * sizeof(*deltas));
+    for (uint8_t i = 0; i < count; ++i) {
+        uint16_t level = (filtered[2*i] | (filtered[2*i+1] << 8)) & 0x3FFu;
+        uint16_t reference = (uint16_t)baseline[i] << 2;
+        if (reference > level) deltas[i] = reference - level;
+    }
+    return true;
+}
+
 void input_mpr121_debug_print(void) {
     if (!s_present) { printf("[mpr121] not present (error=%d)\n", s_error); return; }
     for (uint8_t i = 0; i < s_cfg.electrode_count; ++i) {

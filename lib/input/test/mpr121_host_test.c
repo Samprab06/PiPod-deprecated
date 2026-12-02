@@ -86,6 +86,18 @@ int main(void) {
     assert(regs[0x7D] == 201 && regs[0x7E] == 131 && regs[0x7F] == 181);
     puts("PASS auto probe and complete stop/configure/run register sequence");
 
+    uint16_t deltas[12];
+    regs[0x04] = 0xF0; regs[0x05] = 0xFD; regs[0x1E] = 128;
+    regs[0x07] = 3; regs[0x1F] = 128;
+    regs[0x29] = 42;
+    int sample_reads = reads;
+    assert(input_mpr121_read_deltas(deltas) && reads == sample_reads + 2);
+    assert(deltas[0] == 16 && deltas[1] == 0 && deltas[11] == 168);
+    fault = -1;
+    assert(!input_mpr121_read_deltas(deltas) && deltas[0] == 16);
+    fault = 0;
+    puts("PASS burst electrode deltas, clamping and failed reads");
+
     status(0x801);
     int before = reads;
     input_mpr121_poll(); assert(reads == before);

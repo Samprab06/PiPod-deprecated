@@ -5,7 +5,7 @@
 # media pack/library code, and the Pico SDK / ILI9341 stubs from sim/stub/,
 # then runs the scripted scenario unless --no-run is passed.
 #
-#   ./sim/build.sh              build + run the UI scenario at 320x240 (screenshots 01..10)
+#   ./sim/build.sh              build + run the UI scenario at 320x240 (main UI scenario)
 #   ./sim/build.sh --st7796     build + run the UI scenario at 480x320 (docs/screenshots/480x320)
 #   ./sim/build.sh --media      build + run the media-pack scenario (11..15)
 #   ./sim/build.sh --no-run     build only
@@ -85,7 +85,6 @@ SIM_SOURCES=(
     "$ROOT/sim/ui_sim.c"
     "$ROOT/sim/stub/sdk_stub.c"
     "$DRIVER_STUB"
-    "$ROOT/sim/stub/linker_symbols.c"
 )
 
 LIB_SOURCES=(
@@ -93,7 +92,6 @@ LIB_SOURCES=(
     "$ROOT/lib/ui/ui_core.c"
     "$ROOT/lib/ui/ui_menu.c"
     "$ROOT/lib/ui/ui_nowplaying.c"
-    "$ROOT/lib/ui/ui_settings.c"
     "$ROOT/lib/ui/ui_shared.c"
     "$ROOT/lib/ui/ui_widgets.c"
     "$ROOT/lib/ui/assets/ui_assets_build.c"

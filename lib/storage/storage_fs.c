@@ -35,6 +35,7 @@ typedef struct storage_fs_file {
 } storage_fs_file_t;
 
 static storage_fs_file_t s_files[STORAGE_FS_MAX_OPEN];
+static bool s_card_unavailable;
 
 /** Join @p dir and @p name with a single '/'; false when it does not fit. */
 static bool join_path(char *dst, size_t cap, const char *dir, const char *name) {
@@ -138,7 +139,12 @@ int storage_fs_walk(const char *root, storage_fs_visit_fn cb, void *ctx) {
     return walk_dir(s_dir_path[0], 0u, cb, ctx);
 }
 
+bool storage_fs_card_unavailable(void) {
+    return !storage_mounted() || s_card_unavailable;
+}
+
 storage_fs_file_t *storage_fs_open(const char *path) {
+    s_card_unavailable = false;
     if (path == NULL || path[0] == '\0') {
         return NULL;
     }
@@ -152,6 +158,8 @@ storage_fs_file_t *storage_fs_open(const char *path) {
         }
         const FRESULT fr = f_open(&file->fil, path, FA_READ | FA_OPEN_EXISTING);
         if (fr != FR_OK) {
+            s_card_unavailable = fr == FR_NOT_READY || fr == FR_NOT_ENABLED ||
+                                 fr == FR_DISK_ERR;
             return NULL;
         }
         file->open = true;
@@ -170,6 +178,7 @@ uint32_t storage_fs_size(const storage_fs_file_t *file) {
 
 int32_t storage_fs_read(storage_fs_file_t *file, uint32_t off, void *dst,
                         uint32_t len) {
+    s_card_unavailable = false;
     if (file == NULL || !file->open || (dst == NULL && len != 0u)) {
         return -1;
     }
@@ -190,11 +199,13 @@ int32_t storage_fs_read(storage_fs_file_t *file, uint32_t off, void *dst,
                 want = STORAGE_FS_CACHE_SIZE;
             }
             FRESULT fr = f_lseek(&file->fil, base);
+            if (fr == FR_DISK_ERR || fr == FR_NOT_READY) s_card_unavailable = true;
             if (fr != FR_OK) {
                 return -1;
             }
             UINT br = 0;
             fr = f_read(&file->fil, file->cache, want, &br);
+            if (fr == FR_DISK_ERR || fr == FR_NOT_READY) s_card_unavailable = true;
             if (fr != FR_OK) {
                 return -1;
             }

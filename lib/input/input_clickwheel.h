@@ -15,7 +15,7 @@ typedef struct {
     uint8_t centre;                   /* 0xFF disables the centre */
     input_clickwheel_button_t function[12];
     uint16_t threshold, ticks_per_rev, hysteresis_deg10, move_deg10;
-    uint32_t tap_ms, hold_ms;
+    uint32_t tap_ms, hold_ms, release_grace_ms;
 } input_clickwheel_config_t;
 typedef void (*input_clickwheel_wheel_cb)(int16_t ticks, void *user);
 typedef void (*input_clickwheel_button_cb)(input_clickwheel_button_t button,
@@ -27,9 +27,9 @@ typedef struct {
     void *user;
     int32_t angle_deg10, start_angle, pending;
     input_wheel_state_t quantizer;
-    uint32_t start_ms;
+    uint32_t start_ms, first_missing_ms;
     input_clickwheel_button_t candidate;
-    bool active, scrolling, held, centre_down;
+    bool active, scrolling, held, centre_down, ring_missing;
 } input_clickwheel_t;
 void input_clickwheel_default_config(input_clickwheel_config_t *config);
 /* DFRobot 8-pad wheel with reversed cable; mapping in board pin header. */

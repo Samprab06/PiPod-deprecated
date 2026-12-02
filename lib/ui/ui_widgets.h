@@ -67,7 +67,7 @@ void ui_text_right(gfx_canvas_t *c, const gfx_font_t *f, int right, int baseline
 /** @brief Format milliseconds as "m:ss" or "h:mm:ss"; prefix '-' when remaining. */
 void ui_format_time(char *buf, size_t cap, uint32_t ms, bool remaining);
 
-/** @brief Draw the complete status bar (gradient, title, glyphs, overlay). */
+/** @brief Draw the complete status bar (gradient, title, glyphs). */
 void ui_draw_status_bar(gfx_canvas_t *c, const ui_status_t *st);
 
 /* Status bar invalidation helpers. */
@@ -78,7 +78,6 @@ gfx_rect_t ui_rect_status_right(void);
 gfx_rect_t ui_rect_play_glyph(void);
 gfx_rect_t ui_rect_mode_icons(void);
 gfx_rect_t ui_rect_battery(void);
-gfx_rect_t ui_rect_perf(void);
 
 /**
  * @brief Invalidate the whole status bar as the three side-by-side pieces.
@@ -111,16 +110,6 @@ void ui_draw_glyph_shuffle(gfx_canvas_t *c, int x, int y, gfx_color_t col);
 
 /** @brief Small repeat icon. */
 void ui_draw_glyph_repeat(gfx_canvas_t *c, int x, int y, gfx_color_t col);
-
-/** @brief Speaker glyph with one (low) or two (high) sound arcs. */
-void ui_draw_glyph_speaker(gfx_canvas_t *c, int x, int y, bool high, gfx_color_t col);
-
-/**
- * @brief Speaker glyph composited with 8-bit alpha (volume overlay fade).
- * @param alpha 255 draws opaque, 0 draws nothing.
- */
-void ui_draw_glyph_speaker_alpha(gfx_canvas_t *c, int x, int y, bool high, gfx_color_t col,
-                                 uint8_t alpha);
 
 /** @brief Menu chevron ">" drawn with 2 px strokes. */
 void ui_draw_glyph_chevron(gfx_canvas_t *c, int x, int y, gfx_color_t col);

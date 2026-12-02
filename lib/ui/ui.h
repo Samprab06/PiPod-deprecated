@@ -35,11 +35,13 @@ extern "C" {
 
 /** Logical buttons. Adapters map their physical inputs onto these. */
 typedef enum {
-    UI_BTN_SELECT = 0,  /**< centre button */
+    UI_BTN_SELECT = 0,  /**< select, or toggle scrub on Now Playing */
     UI_BTN_MENU,        /**< back / up one level (top of wheel) */
-    UI_BTN_PLAY_PAUSE,  /**< bottom of wheel */
+    UI_BTN_PLAY_PAUSE,  /**< toggle playback */
     UI_BTN_NEXT,        /**< right of wheel (hold = fast-forward) */
     UI_BTN_PREV,        /**< left of wheel (hold = rewind) */
+    UI_BTN_WHEEL_CENTRE,/**< select in menus, play/pause on Now Playing */
+    UI_BTN_WHEEL_BOTTOM,/**< play/pause in menus, toggle scrub on Now Playing */
     UI_BTN_COUNT
 } ui_button_t;
 
@@ -56,6 +58,7 @@ typedef struct {
     uint8_t  type;     /**< ui_input_type_t */
     uint8_t  button;   /**< ui_button_t (button events) */
     int16_t  delta;    /**< wheel ticks (wheel events) */
+    uint32_t wheel_us; /**< Stamped on enqueue for wheel events. */
 } ui_input_event_t;
 
 /** Post an input event. Non-blocking; IRQ/any-core safe.
@@ -75,8 +78,20 @@ bool ui_post_button(ui_button_t button, bool down);
 #define UI_TITLE_MAX  64   /**< bytes incl. NUL, UTF-8 truncated to ASCII range 0x20-0x7E for display */
 #define UI_ARTIST_MAX 48
 #define UI_ALBUM_MAX  48
+#define UI_LYRIC_MAX 128
 
 typedef enum { UI_PLAY_STOPPED = 0, UI_PLAY_PLAYING, UI_PLAY_PAUSED } ui_play_state_t;
+typedef enum {
+    UI_PLAYBACK_NOTICE_NONE = 0,
+    UI_PLAYBACK_NOTICE_STARTING,
+    UI_PLAYBACK_NOTICE_NO_TRACK,
+    UI_PLAYBACK_NOTICE_UNSUPPORTED,
+    UI_PLAYBACK_NOTICE_READ_FAILED,
+    UI_PLAYBACK_NOTICE_SD_UNAVAILABLE,
+    UI_PLAYBACK_NOTICE_AUDIO_FAILED,
+    UI_PLAYBACK_NOTICE_DAC_UNREACHABLE,
+    UI_PLAYBACK_NOTICE_SPEAKER_FAILED,
+} ui_playback_notice_t;
 
 /** Track metadata shown on the Now Playing screen. */
 typedef struct {
@@ -94,6 +109,10 @@ typedef struct {
 void ui_set_now_playing(const ui_track_info_t *track);
 /** Clear the current track (nothing playing). */
 void ui_clear_now_playing(void);
+/** Replace the current track with a startup or error message on Now Playing. */
+void ui_set_playback_notice(ui_playback_notice_t notice);
+void ui_set_track_notice(ui_playback_notice_t notice, const char *title);
+void ui_set_lyric(const char *line);
 /** Report playback state. */
 void ui_set_play_state(ui_play_state_t state);
 /** Report playback position in ms. Cheap; call as often as you like (the UI redraws at most at its frame rate). */

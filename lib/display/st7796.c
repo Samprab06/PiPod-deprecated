@@ -446,10 +446,11 @@ bool st7796_init(const st7796_config_t *cfg) {
         }
     }
 
+    st7796_set_rotation(ST7796_LANDSCAPE);
+    st7796_fill_rect(0, 0, s.width, s.height, 0);
+    st7796_wait_idle();
     panel_cmd(ST7796_CMD_DISPON, NULL, 0);
     sleep_ms(20);
-
-    st7796_set_rotation(ST7796_LANDSCAPE);
 
     /* No readback path exists on this module: init reports success once the
      * command sequence has been sent. */

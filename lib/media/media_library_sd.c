@@ -208,6 +208,43 @@ static uint32_t rd32(const uint8_t *p) {
            ((uint32_t)p[3] << 24);
 }
 
+static const char *sd_track_path(const media_library_t *lib, uint16_t track_index) {
+    if (!lib || lib->source_kind != MEDIA_LIB_SOURCE_SD ||
+        track_index >= lib->track_count) return NULL;
+    const uint8_t *entry =
+        media_cache_ptr(lib->track_path_off + (uint32_t)track_index * 4u);
+    if (entry == NULL) return NULL;
+    const char *path = (const char *)media_cache_ptr(rd32(entry));
+    return path && path[0] ? path : NULL;
+}
+
+bool media_library_uses_sd(const media_library_t *lib) {
+    return lib && lib->ready && lib->source_kind == MEDIA_LIB_SOURCE_SD;
+}
+
+size_t media_library_read_lyrics(const media_library_t *lib, uint16_t track_index,
+                                 char *out, size_t capacity) {
+    const char *path = sd_track_path(lib, track_index);
+    if (!path || !out || !capacity) return 0;
+    const char *extension = strrchr(path, '.');
+    const char *slash = strrchr(path, '/');
+    if (!extension || (slash && extension <= slash)) return 0;
+    const size_t stem = (size_t)(extension - path);
+    char sidecar[MEDIA_SD_PATH_MAX];
+    if (stem >= sizeof sidecar - sizeof ".lrc") return 0;
+    memcpy(sidecar, path, stem);
+    memcpy(sidecar + stem, ".lrc", sizeof ".lrc");
+    storage_fs_file_t *file = storage_fs_open(sidecar);
+    if (!file) return 0;
+    const uint32_t size = storage_fs_size(file);
+    const int32_t read = (size && size < capacity) ?
+                         storage_fs_read(file, 0, out, size) : 0;
+    storage_fs_close(file);
+    if (read <= 0 || (uint32_t)read != size) return 0;
+    out[size] = '\0';
+    return size;
+}
+
 static bool sd_track_open(media_library_t *lib, uint16_t track_index,
                           uint32_t audio_offset, uint32_t audio_size,
                           media_source_t *out) {
@@ -215,17 +252,8 @@ static bool sd_track_open(media_library_t *lib, uint16_t track_index,
         storage_fs_close((storage_fs_file_t *)lib->sd_audio_file);
         lib->sd_audio_file = NULL;
     }
-    const uint8_t *entry =
-        media_cache_ptr(lib->track_path_off + (uint32_t)track_index * 4u);
-    if (entry == NULL) {
-        return false;
-    }
-    const uint32_t path_off = rd32(entry);
-    const char *path = (const char *)media_cache_ptr(path_off);
-    if (path == NULL || path[0] == '\0') {
-        return false;
-    }
-
+    const char *path = sd_track_path(lib, track_index);
+    if (!path) return false;
     storage_fs_file_t *file = storage_fs_open(path);
     if (file == NULL) {
         return false;

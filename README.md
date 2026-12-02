@@ -1,14 +1,45 @@
-# pipod
+# PiPod
 
-ipod style ui for the purdue proton (rp2350b). menus, now playing, volume and real
-WAV/MP3 audio through a TLV320DAC3100. the primary breadboard build is the ST7796
-480x320 panel; there is also an older ILI9341 320x240 image.
+PiPod is a click-wheel music player for the Purdue Proton (RP2350B). It plays
+WAV and MP3 from a microSD card or a flash song pack through a TLV320DAC3100,
+with an ST7796 480×320 display. The older ILI9341 320×240 target also builds.
 
 The canonical wiring, gestures and build notes are in
 [docs/breadboard_pinout.md](docs/breadboard_pinout.md). The pin map itself is
 [boards/pipod_breadboard_pins.h](boards/pipod_breadboard_pins.h).
 
-## wiring
+## Latest firmware
+
+- **Boot screen.** PiPod shows startup status before the microSD or flash
+  library scan and while audio initializes.
+- **Touch wheel.** The firmware discovers the MPR121 at 0x5A–0x5D, retries
+  at 100 kHz if needed, and uses touch/release thresholds of 20/12. The wheel
+  stays at 10 ticks per turn. Capture timestamps, adjacent-pad interpolation
+  during scrolling, and improved frame pacing reduce jumps and delays.
+- **Playback errors.** Now Playing retains the selected song title and
+  distinguishes an unavailable SD card, unreadable track, unsupported file
+  or sample rate, DAC communication failure, and speaker power fault.
+- **Lyrics.** Put a UTF-8 `.lrc` file beside an SD track with the same base
+  name, such as `Song.mp3` and `Song.lrc`. Each cue goes on its own line,
+  for example `[00:12.50]First line`. The line on Now Playing follows
+  playback and seeking. Files must be under 12 KiB with up to 384 cues.
+  The display uses an ASCII font.
+- **Album art.** The scanner keeps looking through an album until it finds a
+  decodable embedded cover. Use a baseline JPEG for best compatibility.
+  PNG and progressive JPEG can fall back to the placeholder. The first
+  boot of this firmware rebuilds the old library cache.
+- **Headphones and speaker.** The DAC polls jack status over I²C and switches
+  outputs with mute and settle sequencing. The headphone-to-speaker handoff
+  was confirmed on the breadboard. Headphone routing remains a regression
+  check for the PlatformIO port.
+- **Menus.** Settings, About, and the wheel volume action were removed.
+  Now Playing keeps scrubbing, and the center and bottom taps are
+  context-sensitive.
+- **Bench tools and migration.** CMake builds an on-screen touch tester and
+  a DAC I²C tester. [PLAN.md](PLAN.md) covers the phased PlatformIO port,
+  the files to stage in each phase, and tactile switch mounting options.
+
+## Wiring
 
 ### ST7796S 3.5 inch display (primary, `pipod_st7796`)
 
@@ -39,8 +70,8 @@ MISO and LED/BL unconnected (BL to 3V3).
 | ADDR | unconnected (board pull-up: address 0x5B) |
 
 The wheel cable is plugged in **reversed**: wheel pad n goes to MPR121 channel
-11-n. Taps: top = MENU, right = NEXT, bottom = PLAY/PAUSE, left = PREV, centre
-(ELE3) = SELECT. Sliding round the ring scrolls.
+11-n. Pad 0 is at the top and Pad 4 is at the bottom on the breadboard.
+Cable Pad 8 maps to ELE3, the logical center input.
 
 ### Adafruit TLV320DAC3100 (product 6309), address 0x18
 
@@ -54,12 +85,12 @@ The wheel cable is plugged in **reversed**: wheel pad n goes to MPR121 channel
 | DIN | GP18 (I2S data) |
 | WSEL / LRCLK | GP19 |
 | BCK | GP20 |
-| IO (INT1 / GPIO1) | GP13 (headset insert IRQ) |
+| IO (INT1 / GPIO1) | Optional GP13 connection. The firmware polls over I²C. |
 | MCK, MIC, BIAS, AIN | NC |
 
 Wire a 4-8 ohm speaker across SPK+/SPK- (bridge output, neither lead to ground).
-Headphones go in the 3.5 mm jack; the DAC switches between speaker and headphones
-automatically when they are inserted.
+The 3.5 mm jack selects headphones on insertion and switches back to the
+speaker on removal.
 
 ### microSD (SPI1)
 
@@ -84,27 +115,28 @@ automatically when they are inserted.
 UART is diagnostic output only in the PiPod firmware; controls come from the
 wheel and the two on-board buttons.
 
-## flashing
+## Flashing
 
-hold bootsel, plug in usb, then drag `dist/pipod_st7796.uf2` onto the `RP2350`
-drive. then drag `dist/test_songs.uf2` onto the same drive: it lands at flash
-offset **0x100000**, leaves the firmware alone and is rescanned on the next boot.
-serial is on the debug probe com port at 115200; usb cdc is off.
+Hold BOOTSEL while connecting USB, then copy
+[pipod_st7796.uf2](dist/pipod_st7796.uf2) to the RP2350 drive. Insert a
+microSD card with music. To use the optional flash song pack, flash
+[test_songs.uf2](dist/test_songs.uf2) at offset **0x100000**. See
+[dist/README.txt](dist/README.txt) for the media pack and other images.
+Diagnostics use the debug probe UART at 115200 8N1.
 
-`dist/README.txt` describes the other images and the media pack format.
+## Controls
 
-## keys (hardware)
-
-| gesture | action |
+| Gesture | Action |
 |---|---|
-| wheel tap top / right / bottom / left | MENU / NEXT / PLAY-PAUSE / PREV |
-| wheel centre (ELE3) | SELECT |
-| slide round the ring | scroll |
-| hold a wheel tap | long press (UI decides) |
-| GP21 button | SELECT |
-| GP26 button | MENU |
+| Pad 0 (top) | Tap to go back. Hold to go to the main menu. |
+| Pad 2 (right) / Pad 6 (left) | Tap for next or previous/restart. Hold to seek forward or backward. |
+| Pad 4 (bottom) | Pause or resume in menus. Enter or exit scrub on Now Playing. |
+| Pad 8 (center input) | Select in menus. Pause or resume on Now Playing. |
+| Slide around the ring | Scroll lists. On Now Playing, rotation seeks when scrub is active. |
+| GP21 (on-board Select) | Select in menus. Enter or exit scrub on Now Playing. |
+| GP26 (on-board Menu) | Tap to go back. Hold to go to the main menu. |
 
-## building
+## Building and verification
 
 needs arm gcc 14.2, pico sdk 2.3.1 and picotool. put them anywhere and point
 cmake at them.
@@ -116,9 +148,17 @@ cmake at them.
       -DPICO_PLATFORM=rp2350-arm-s \
       -DPICO_BOARD=proton
 
-    cmake --build build --target pipod_st7796 pipod display_test
+    cmake --build build --target pipod_st7796 pipod display_test mpr121_display_test dac_i2c_test
 
-the uf2s land in build/apps/<app>/.
+The UF2s are written to `build/apps/<app>/`. Flash the touch tester to see
+individual pad activity and deltas on the display. Flash the DAC tester to
+check its I²C address and register readback.
+
+Both player targets build. The ST7796 binary is 835,972 bytes, below the
+1 MiB boundary reserved for the flash song pack. The click-wheel and MPR121
+host tests, simulator render comparison, and focused lyrics and cover-art
+checks passed. The boot screen and scroll feel still need a check on the
+physical display.
 
 the host ui simulator is `bash sim/build.sh` (see sim/README.md); add `--st7796`
 for the 480x320 layout and `--media` to run the media-pack scenario.

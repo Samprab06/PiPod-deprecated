@@ -42,12 +42,6 @@
 #include "ui.h"
 #include "ui_assets_sel.h"
 
-/*
- * The Settings screen traps the wheel on the Backlight row (ui_settings_wheel()
- * consumes every tick while row 0 is selected), so About cannot be reached with
- * scripted input. The internal entry point is used only to open About; it is
- * flagged in sim/README.md as a UI bug, not a simulator feature.
- */
 #include "ui_internal.h"
 
 #define FRAME_US 33000u          /**< Virtual frame period: 30 fps. */
@@ -576,10 +570,11 @@ static void run_scenario(void) {
     step_begin("01_main_menu");
     frames(6);
     screenshot("01_main_menu");
+    click(UI_BTN_WHEEL_BOTTOM); /* Play/Pause in a menu */
 
     /* --- 02: Music sub-menu (push from row 0) ----------------------------- */
     step_begin("02_music_menu");
-    click(UI_BTN_SELECT);
+    click(UI_BTN_WHEEL_CENTRE); /* Select Music */
     frames(10); /* 220 ms slide + highlight settle */
     screenshot("02_music_menu");
 
@@ -621,17 +616,17 @@ static void run_scenario(void) {
     ui_set_position(98000u); /* ~40 % of 4:05 */
     frames(75);              /* 2.5 s: marquee is scrolling */
     screenshot("05_now_playing");
+    click(UI_BTN_WHEEL_CENTRE); /* Play/Pause on Now Playing */
 
-    /* --- 06: volume overlay (wheel on Now Playing) ------------------------ */
-    step_begin("06_volume");
+    /* --- 06: wheel while scrubbing is off ---------------------------------- */
+    step_begin("06_wheel_idle");
     (void)ui_post_wheel(3);
     frames(2);
-    screenshot("06_volume_overlay");
-    frames(60); /* 2 s: overlay times out and fades */
+    screenshot("06_wheel_idle");
 
     /* --- 07: scrub mode --------------------------------------------------- */
     step_begin("07_scrub");
-    click(UI_BTN_SELECT); /* enter scrub */
+    click(UI_BTN_WHEEL_BOTTOM); /* enter scrub on Now Playing */
     frames(2);
     (void)ui_post_wheel(1); /* +2 s */
     frame();
@@ -639,27 +634,11 @@ static void run_scenario(void) {
     frames(2);
     screenshot("07_scrub_mode");
 
-    /* --- 08: Settings ----------------------------------------------------- */
-    step_begin("08_settings");
-    ui_go_home();
-    frames(10);
-    (void)ui_post_wheel(2); /* main row 3 = Settings */
-    frames(6);
-    click(UI_BTN_SELECT);
-    frames(12);
-    screenshot("08_settings");
-
-    /* --- 09: About (unreachable by wheel; see the note above) ------------- */
-    step_begin("09_about");
-    ui_settings_activate(NULL, 5u);
-    frames(12);
-    screenshot("09_about");
-
     /* --- 10: Albums list -------------------------------------------------- */
     step_begin("10_albums");
     ui_go_home();
     frames(10);
-    (void)ui_post_wheel(-3); /* main row 3 -> row 0 (Music) */
+    (void)ui_post_wheel(-2); /* move to Music */
     frames(6);
     click(UI_BTN_SELECT);
     frames(12);

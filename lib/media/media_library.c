@@ -28,7 +28,7 @@
 #define LIB_USER_MAGIC2 'L'
 #define LIB_USER_MAGIC3 'B'
 #define LIB_ROOT_MAGIC  "PPLR"
-#define LIB_LAYOUT_VERSION 2u
+#define LIB_LAYOUT_VERSION 3u /* Rebuild old caches to retry covers across an album. */
 
 #define LIB_ROOT_SIZE      80u
 #define LIB_TRACK_BLOCK    160u /**< fixed track record, includes title+artist */
@@ -372,8 +372,8 @@ static bool cache_art_image(uint16_t album) {
 }
 
 /**
- * Try to get cover art for @p album from the current file. Decoding runs once
- * per album: the first file of the album that carries a picture decides.
+ * Use the first cover that decodes. Leave the album eligible for later tracks
+ * if a picture is unsupported or corrupt.
  */
 static void decode_album_art(media_library_t *lib, uint16_t album,
                              const media_source_t *src, const media_meta_t *meta) {
@@ -381,27 +381,19 @@ static void decode_album_art(media_library_t *lib, uint16_t album,
         return;
     }
     if (meta->art.type == MEDIA_ART_NONE) {
-        return; /* a later track of the same album may still carry one */
+        return;
+    }
+    if (!cache_has_room_for_art()) {
+        s_work.album_art_state[album] = (uint8_t)MEDIA_LIB_ART_NONE;
+        return;
     }
     lib->stats.art_decodes++;
     uint16_t *out = (uint16_t *)(void *)s_work.art_words;
     const media_art_status_t st =
         media_art_decode_120(src, &meta->art, out, s_work.art_work,
                              sizeof(s_work.art_work));
-    if (st == MEDIA_ART_OK) {
-        if (cache_art_image(album)) {
-            s_work.album_art_state[album] = (uint8_t)MEDIA_LIB_ART_DECODED;
-        }
-        return;
-    }
-    /* No picture, unsupported format (PNG, progressive JPEG) or a broken
-     * stream: draw the deterministic placeholder for this album instead. */
-    media_art_placeholder_120(
-        out, name_hash(s_work.artist_name[s_work.album_artist[album]],
-                       s_work.album_name[album]));
-    if (cache_art_image(album)) {
-        s_work.album_art_state[album] = (uint8_t)MEDIA_LIB_ART_PLACEHOLDER;
-        lib->stats.art_placeholders++;
+    if (st == MEDIA_ART_OK && cache_art_image(album)) {
+        s_work.album_art_state[album] = (uint8_t)MEDIA_LIB_ART_DECODED;
     }
 }
 
@@ -779,7 +771,7 @@ bool media_scan_finish(media_library_t *lib) {
     const uint16_t na = lib->album_count;
     const uint16_t nr = lib->artist_count;
 
-    /* Albums that never met a picture get a seeded placeholder. */
+    /* Albums without a decodable cover get a seeded placeholder. */
     for (uint16_t a = 0; a < na; a++) {
         if (s_work.album_art_state[a] != ART_STATE_UNTRIED) {
             continue;
